@@ -1,5 +1,5 @@
-import { useMemo, useRef } from 'react'
-import { useFrame, useLoader } from '@react-three/fiber'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { useFrame } from '@react-three/fiber'
 import * as THREE from 'three'
 import { PATH, heightAt, TILE, wrapNear } from '../world/terrain'
 import { GALLERY } from '../config'
@@ -56,11 +56,43 @@ function captionTexture(title, note) {
   return t
 }
 
+// The couple photos stay private (they are not in the repo). When a photo isn't there,
+// the frame shows a soft painted card instead, so the garden still works anywhere.
+function placeholder(title) {
+  const c = document.createElement('canvas'); c.width = 640; c.height = 800
+  const g = c.getContext('2d')
+  const bg = g.createLinearGradient(0, 0, 0, 800)
+  bg.addColorStop(0, '#ffd6e0'); bg.addColorStop(0.55, '#ffe9d2'); bg.addColorStop(1, '#f7c6d9')
+  g.fillStyle = bg; g.fillRect(0, 0, 640, 800)
+  for (let i = 0; i < 26; i++) { // little petals
+    g.fillStyle = `hsla(${330 + Math.random() * 40}, 80%, ${70 + Math.random() * 15}%, 0.55)`
+    g.beginPath(); g.ellipse(Math.random() * 640, Math.random() * 800, 10 + Math.random() * 14, 6 + Math.random() * 8, Math.random() * 3, 0, 7); g.fill()
+  }
+  g.fillStyle = '#e8577e'; g.font = '200px serif'; g.textAlign = 'center'; g.fillText('\u2665', 320, 440)
+  g.fillStyle = '#7a4a5a'; g.font = 'italic 600 56px "Cormorant Garamond", Georgia, serif'; g.fillText(title, 320, 560)
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.NoColorSpace
+  return t
+}
+const FLAT = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1); FLAT.needsUpdate = true
+
+function usePhoto(spot) {
+  const [tex, setTex] = useState(() => [placeholder(spot.title), FLAT])
+  useEffect(() => {
+    let alive = true
+    const L = new THREE.TextureLoader()
+    L.load(spot.src, (map) => {
+      L.load(spot.depth, (depth) => alive && setTex([map, depth]), undefined, () => alive && setTex([map, FLAT]))
+    }, undefined, () => {})
+    return () => { alive = false }
+  }, [spot])
+  return tex
+}
+
 const wood = '#6b4429', gold = '#d8b06a'
 const B = ({ p, s, c = wood }) => <mesh position={p} castShadow><boxGeometry args={s} /><meshStandardMaterial color={c} roughness={0.55} metalness={c === gold ? 0.6 : 0} /></mesh>
 
 function Frame({ spot, index }) {
-  const [map, depth] = useLoader(THREE.TextureLoader, [spot.src, spot.depth])
+  const [map, depth] = usePhoto(spot)
   const { w, h, mat, cap, bulbs } = useMemo(() => {
     map.colorSpace = THREE.NoColorSpace; map.anisotropy = 8
     const img = map.image, aspect = img.width / img.height

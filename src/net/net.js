@@ -103,7 +103,11 @@ async function fallback() {
   let joinRoom
   try { ({ joinRoom } = await import('trystero')) } catch { useNet.getState().set({ status: 'offline' }); return }
   // identity 'none': every tab is its own player, even in the same browser
-  room = joinRoom({ appId: 'nowrin-dream-garden/our-world', identity: 'none' }, 'garden')
+  // optional TURN relay (VITE_TURN_URLS / VITE_TURN_USER / VITE_TURN_PASS): lets players on
+  // different networks / mobile data reach each other when a direct link is blocked
+  const turn = import.meta.env.VITE_TURN_URLS
+  const turnConfig = turn ? [{ urls: turn.split(',').map((u) => u.trim()), username: import.meta.env.VITE_TURN_USER, credential: import.meta.env.VITE_TURN_PASS }] : undefined
+  room = joinRoom({ appId: 'nowrin-dream-garden/our-world', identity: 'none', turnConfig }, 'garden')
   const hi = room.makeAction('hi'), st = room.makeAction('st'), gr = room.makeAction('gr')
   acts = { hi, st, gr }
   const counts = new Map() // flood guard per peer

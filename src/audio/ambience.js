@@ -77,7 +77,7 @@ export function setAmbience(on) {
 }
 
 /* ---------------------------------------------------------------- cute sound effects (all synthesised) */
-let on = false, cricketGain = null, nightLevel = 0
+let on = false, cricketGain = null, nightLevel = 0, flapBuf = null, recDest = null
 const ready = () => ctx && on
 function env(g, t, peak, a, d) {
   g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(peak, t + a); g.gain.exponentialRampToValueAtTime(0.0001, t + a + d)
@@ -124,6 +124,18 @@ export const sfx = {
   shoot() { if (ready()) { const t = ctx.currentTime; tone('sine', 4200, 1800, t, 0.5, 0.018, 0.6); tone('triangle', 6000, 3000, t + 0.05, 0.35, 0.008, 0.4) } },
   /** fireflies gather and write her name: a slow twinkly glissando */
   sparkle() { if (ready()) { const t = ctx.currentTime; for (let i = 0; i < 14; i++) tone('sine', 1400 + i * 160, 1400 + i * 160, t + i * 0.13, 0.6, 0.02, Math.sin(i) * 0.6) } },
+  /** wings: a quick train of soft feathery whooshes as a bird takes off (k < 1: a short landing flutter) */
+  flutter(k = 1) {
+    if (!ready()) return
+    if (!flapBuf) { flapBuf = ctx.createBuffer(1, ctx.sampleRate * 0.12, ctx.sampleRate); const d = flapBuf.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / d.length, 2) }
+    const n = Math.round(9 * k), t0 = ctx.currentTime
+    for (let i = 0; i < n; i++) {
+      const t = t0 + i * (0.06 + i * 0.004), src = ctx.createBufferSource(), bp = ctx.createBiquadFilter(), g = ctx.createGain()
+      src.buffer = flapBuf; bp.type = 'bandpass'; bp.frequency.value = 900 + Math.random() * 700; bp.Q.value = 0.9
+      g.gain.value = 0.22 * (1 - i / (n + 2))
+      src.connect(bp).connect(g).connect(master); src.start(t)
+    }
+  },
   /** her click on a photo: a warm music-box note */
   bell() { if (ready()) { const t = ctx.currentTime; tone('sine', 880, 880, t, 1.4, 0.05); tone('sine', 1320, 1320, t + 0.12, 1.2, 0.03) } },
 }
@@ -146,4 +158,12 @@ export function setSound(v) {
   on = v
   setAmbience(v)
   if (v && ctx && !cricketGain) crickets()
+}
+
+/** an audio stream of everything the garden plays, for screen recordings */
+export function getAudioStream() {
+  if (!ctx) setSound(true)
+  if (!ctx.createMediaStreamDestination) return null
+  if (!recDest) { recDest = ctx.createMediaStreamDestination(); master.connect(recDest) }
+  return recDest.stream
 }

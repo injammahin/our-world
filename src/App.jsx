@@ -13,6 +13,8 @@ import { HER } from './config'
 function pickQuality() {
   const forced = new URLSearchParams(window.location.search).get('q')
   if (forced) return forced
+  // phones and tablets: the light version, so walking around stays smooth
+  if (window.matchMedia?.('(pointer: coarse)').matches && Math.min(screen.width, screen.height) < 900) return 'low'
   try {
     const gl = document.createElement('canvas').getContext('webgl')
     const ext = gl?.getExtension('WEBGL_debug_renderer_info')

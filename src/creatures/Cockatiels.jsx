@@ -71,60 +71,123 @@ function Bird({ wings, perched }) {
   )
 }
 
-const ZERO = new THREE.Vector3(), Z = new THREE.Vector3(0, 0, 1)
+const ZERO = new THREE.Vector3(), Z = new THREE.Vector3(0, 0, 1), UP = new THREE.Vector3(0, 1, 0)
+const panOf = (v, camera, tmp) => { const sp = tmp.copy(v).project(camera); return Math.max(-1, Math.min(1, sp.x)) }
+
 function Flyer({ seed }) {
   const root = useRef(), wings = useRef([])
-  const st = useMemo(() => ({ a: seed * 2.1, r: 4 + (seed % 3) * 1.7, h: 2.2 + (seed % 2) * 1.3, sp: 0.32 + seed * 0.05, c: new THREE.Vector3(), prev: new THREE.Vector3(), init: false }), [seed])
-  const tmp = useMemo(() => ({ f: new THREE.Vector3(), p: new THREE.Vector3(), s: new THREE.Vector3(), q: new THREE.Quaternion(), roll: new THREE.Quaternion(), m: new THREE.Matrix4(), up: new THREE.Vector3(0, 1, 0) }), [])
+  const st = useMemo(() => ({ a: seed * 2.1, r: 4 + (seed % 3) * 1.7, h: 2.2 + (seed % 2) * 1.3, sp: 0.32 + seed * 0.05, c: new THREE.Vector3(), prev: new THREE.Vector3(), init: false, spin: 0, boost: 0 }), [seed])
+  const tmp = useMemo(() => ({ f: new THREE.Vector3(), p: new THREE.Vector3(), s: new THREE.Vector3(), q: new THREE.Quaternion(), roll: new THREE.Quaternion(), m: new THREE.Matrix4() }), [])
+  const cam = useRef()
+  // tap a flying bird: it does a happy barrel roll, speeds up and sings
+  useMemo(() => {
+    live.birds[seed] = { pos: new THREE.Vector3(), r: 0.32, tap: () => { st.spin = 1; st.boost = 1; sfx.flutter(); if (cam.current) sfx.cockatiel(panOf(live.birds[seed].pos, cam.current, tmp.s)) } }
+  }, [seed])
   useFrame(({ camera }, dtRaw) => {
     const dt = Math.min(dtRaw, 0.05), t = live.time, o = root.current
     if (!o) return
+    cam.current = camera
     camera.getWorldDirection(tmp.f); tmp.f.y = 0; tmp.f.normalize()
     // they circle a point ahead of her, so they stay in view
     tmp.p.copy(camera.position).addScaledVector(tmp.f, 7)
     if (!st.init) { st.c.copy(tmp.p); st.init = true }
     st.c.lerp(tmp.p, 1 - Math.exp(-dt * 0.5))
-    st.a += dt * st.sp
+    st.boost = Math.max(0, st.boost - dt * 0.5)
+    st.a += dt * st.sp * (1 + st.boost * 1.6)
     const a = st.a, r = st.r * (1 + 0.25 * Math.sin(a * 0.7 + seed))
     const x = st.c.x + Math.cos(a) * r, z = st.c.z + Math.sin(a) * r * 0.6
-    const y = heightAt(x, z) + st.h + Math.sin(a * 2.3 + seed) * 0.6
+    const y = Math.max(heightAt(x, z) + st.h, camera.position.y - 0.5) + Math.sin(a * 2.3 + seed) * 0.6 + st.boost * 1.2
     st.prev.copy(o.position); o.position.set(x, y, z)
+    live.birds[seed].pos.copy(o.position)
     const v = tmp.p.copy(o.position).sub(st.prev)
+    if (st.spin > 0) st.spin = Math.max(0, st.spin - dt * 0.9)
     if (v.lengthSq() > 1e-8) {
-      tmp.m.lookAt(v, ZERO, tmp.up)
-      tmp.q.setFromRotationMatrix(tmp.m).multiply(tmp.roll.setFromAxisAngle(Z, -Math.cos(a) * 0.35)) // bank into the turn
-      o.quaternion.slerp(tmp.q, 1 - Math.exp(-dt * 6))
+      tmp.m.lookAt(v, ZERO, UP)
+      const roll = -Math.cos(a) * 0.35 + (1 - st.spin) * Math.PI * 2 * (st.spin > 0 ? 1 : 0)
+      tmp.q.setFromRotationMatrix(tmp.m).multiply(tmp.roll.setFromAxisAngle(Z, roll)) // bank into the turn (and roll when tapped)
+      o.quaternion.slerp(tmp.q, 1 - Math.exp(-dt * (st.spin > 0 ? 30 : 6)))
     }
     // flap, then glide for a moment
-    const glide = Math.sin(t * 0.6 + seed * 1.7) > 0.55
-    const flap = glide ? 0.1 + Math.sin(t * 2) * 0.05 : Math.sin(t * 15 + seed) * 0.85
+    const glide = Math.sin(t * 0.6 + seed * 1.7) > 0.55 && st.boost < 0.2
+    const flap = glide ? 0.1 + Math.sin(t * 2) * 0.05 : Math.sin(t * (15 + st.boost * 8) + seed) * 0.85
     wings.current.forEach((w, i) => w && (w.rotation.z = i ? -flap : flap))  // the left wing is mirrored
     // a happy whistle now and then, from where the bird is
     if (Math.random() < dt * 0.06) {
-      const sp = tmp.s.copy(o.position).project(camera)
-      if (Math.abs(sp.x) < 1.3) sfx.cockatiel(Math.max(-1, Math.min(1, sp.x)))
+      const px = panOf(o.position, camera, tmp.s)
+      if (Math.abs(px) < 1) sfx.cockatiel(px)
     }
   })
   return <group ref={root} scale={1.7}><Bird wings={wings} /></group>
 }
 
+/** sits on a photo frame; touch it and it takes off with a flutter, loops over the garden and comes back */
 function Percher({ spot, seed }) {
-  const root = useRef(), wings = useRef([])
+  const root = useRef(), tilt = useRef(), wings = useRef([])
   const pos = useMemo(() => new THREE.Vector3(spot.x + spot.n.z * 0.3, spot.y + 0.62 + 1.45 + 0.13, spot.z - spot.n.x * 0.3), [spot])
-  useFrame(({ camera }, dt) => {
-    const t = live.time, o = root.current
+  const perchQ = useMemo(() => new THREE.Quaternion().setFromAxisAngle(UP, Math.atan2(spot.n.x, spot.n.z)), [spot])
+  const st = useMemo(() => ({ fly: false, u: 0, A: new THREE.Vector3(), B: new THREE.Vector3(), R: 5, H: 3, dur: 11, sang: false }), [])
+  const tmp = useMemo(() => ({ p: new THREE.Vector3(), n: new THREE.Vector3(), s: new THREE.Vector3(), q: new THREE.Quaternion(), m: new THREE.Matrix4() }), [])
+  const cam = useRef()
+  const path = (e, out) => {
+    const ph = Math.PI * 2 * e
+    return out.copy(pos).addScaledVector(st.A, st.R * Math.sin(ph)).addScaledVector(st.B, st.R * 0.8 * (1 - Math.cos(ph))).addScaledVector(UP, st.H * Math.sin(Math.PI * e))
+  }
+  useMemo(() => {
+    live.birds[10 + seed] = {
+      pos: pos.clone(), r: 0.3,
+      tap: () => {
+        if (st.fly) return
+        // take off away from her, around to one side
+        const c = cam.current, away = tmp.p.copy(pos).sub(c ? c.position : ZERO).setY(0).normalize()
+        const a = (Math.random() - 0.5) * 1.2
+        st.A.copy(away).applyAxisAngle(UP, a) // outward, away from her
+        st.B.crossVectors(UP, st.A).multiplyScalar(Math.random() < 0.5 ? 1 : -1)
+        st.R = 4 + Math.random() * 3; st.H = 2.5 + Math.random() * 2; st.dur = 9 + Math.random() * 4
+        st.fly = true; st.u = 0; st.sang = false
+        sfx.flutter()
+        sfx.cockatiel(c ? panOf(pos, c, tmp.s) : 0)
+      },
+    }
+  }, [pos])
+  useFrame(({ camera }, dtRaw) => {
+    const dt = Math.min(dtRaw, 0.05), t = live.time, o = root.current
     if (!o) return
+    cam.current = camera
     const head = o.getObjectByName('head')
+    if (st.fly) {
+      st.u += dt
+      const k = Math.min(1, st.u / st.dur), e = k * k * (3 - 2 * k)
+      path(e, o.position)
+      path(Math.min(1, e + 0.01), tmp.n)
+      const v = tmp.n.sub(o.position)
+      const landing = k > 0.92
+      if (v.lengthSq() > 1e-10 && !landing) {
+        tmp.m.lookAt(v, ZERO, UP)
+        tmp.q.setFromRotationMatrix(tmp.m)
+        o.quaternion.slerp(tmp.q, 1 - Math.exp(-dt * 8))
+      } else o.quaternion.slerp(perchQ, 1 - Math.exp(-dt * 8))
+      tilt.current.rotation.x = THREE.MathUtils.damp(tilt.current.rotation.x, landing ? -0.7 : 0, 6, dt)
+      const flap = landing ? Math.sin(t * 22) * 0.6 : (Math.sin(t * 0.9 + seed) > 0.6 ? 0.12 : Math.sin(t * 16 + seed) * 0.9)
+      wings.current.forEach((w, i) => w && w.rotation.set(0, 0, i ? -flap : flap))
+      head.rotation.set(0, 0, 0)
+      if (k > 0.45 && !st.sang) { st.sang = true; sfx.cockatiel(panOf(o.position, camera, tmp.s)) }
+      if (k >= 1) { st.fly = false; o.position.copy(pos); sfx.flutter(0.5) }
+      live.birds[10 + seed].pos.copy(o.position)
+      return
+    }
     // head bobs and tilts, and every so often a wing stretch
     head.rotation.set(Math.sin(t * 3 + seed) * 0.12, Math.sin(t * 0.8 + seed) * 0.7, Math.sin(t * 1.3) * 0.25)
     const stretch = Math.max(0, Math.sin(t * 0.35 + seed * 3) - 0.85) * 6
     wings.current.forEach((w, i) => { const k = i ? -1 : 1; w && w.rotation.set(0.1, k * (1.45 - stretch * 0.9), k * stretch * 0.5) })
-    o.position.y = pos.y + Math.abs(Math.sin(t * 1.5 + seed)) * 0.004
-    if (Math.random() < Math.min(dt, 0.05) * 0.04 && camera.position.distanceTo(pos) < 12) sfx.cockatiel(0)
+    o.quaternion.slerp(perchQ, 1 - Math.exp(-dt * 6))
+    tilt.current.rotation.x = THREE.MathUtils.damp(tilt.current.rotation.x, -0.7, 6, dt)
+    o.position.set(pos.x, pos.y + Math.abs(Math.sin(t * 1.5 + seed)) * 0.004, pos.z)
+    live.birds[10 + seed].pos.copy(o.position)
+    if (Math.random() < dt * 0.04 && camera.position.distanceTo(pos) < 12) sfx.cockatiel(panOf(pos, camera, tmp.s))
   })
   return (
-    <group ref={root} position={pos} rotation={[0, Math.atan2(spot.n.x, spot.n.z), 0]} scale={1.9}>
-      <group rotation={[-0.7, 0, 0]}><Bird wings={wings} perched /></group>
+    <group ref={root} position={pos} quaternion={perchQ} scale={1.9}>
+      <group ref={tilt} rotation={[-0.7, 0, 0]}><Bird wings={wings} perched /></group>
     </group>
   )
 }

@@ -6,11 +6,13 @@ export const windUniforms = {
   uPointer: { value: new THREE.Vector3(0, -100, 0) },
   uPointerOn: { value: 0 },
   uWindStrength: { value: 1 },
+  uClear: { value: new THREE.Vector4(0, 0, 0, 0) }, // x, z, -, strength: flowers lean aside around the talking bunny
 }
 
 export const windGLSL = /* glsl */ `
   uniform float uTime, uPointerOn, uWindStrength;
   uniform vec3 uPointer;
+  uniform vec4 uClear;
   float gustAt(vec2 p, float t) {
     return 0.6 + 0.4 * sin(t * 0.21 + p.x * 0.013) + 0.55 * pow(max(0.5 + 0.5 * sin(t * 0.37 - p.x * 0.05 - p.y * 0.035), 0.0), 6.0);
   }
@@ -25,6 +27,9 @@ export const windGLSL = /* glsl */ `
     vec2 dv = p - uPointer.xz;
     float d = length(dv);
     float f = uPointerOn * smoothstep(2.6, 0.0, d);
-    return (d > 1e-3 ? dv / d : vec2(0.0)) * f * 0.55 * k * k * flex;
+    vec2 cv = p - uClear.xy;
+    float cd = length(cv);
+    vec2 clear = (cd > 1e-3 ? cv / cd : vec2(0.0)) * uClear.w * smoothstep(1.5, 0.15, cd) * 0.75 * k * k;
+    return (d > 1e-3 ? dv / d : vec2(0.0)) * f * 0.55 * k * k * flex + clear;
   }
 `

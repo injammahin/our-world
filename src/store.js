@@ -8,6 +8,8 @@ export const useValley = create((set) => ({
   sound: false,
   night: false,        // day / night toggle (explore mode)
   chat: null,          // { lines, i, replies } while the rabbit is talking
+  moved: false,        // she has walked at least once (hides the controls hint)
+  rec: null,           // a finished screen recording { url, blob, name }
   set: (p) => set(p),
 }))
 
@@ -17,6 +19,8 @@ export const live = {
   pointer: { x: 0, y: -100, z: 0, active: 0 },
   flowerHeads: [],     // [{ x, y, z, type, scale }] — butterflies land on these, clicks pick them
   headSets: {},
+  input: { joy: { x: 0, y: 0 }, lift: 0 }, // on-screen joystick and up / down buttons
+  birds: [],           // tappable cockatiels { pos, r, tap }
   frames: [],          // gallery photo frames (for clicks and the camera)
   visit: { phase: 'idle', next: 38, x: 0, z: 0, st: null }, // the rabbit that comes to say hi
 }

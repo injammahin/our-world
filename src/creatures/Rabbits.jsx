@@ -4,6 +4,7 @@ import * as THREE from 'three'
 import { heightAt, rng, PATH, distToPath } from '../world/terrain'
 import { live, useValley } from '../store'
 import { CHAT } from '../config'
+import { windUniforms } from '../shaders/wind'
 import { sfx } from '../audio/ambience'
 
 const FURS = [
@@ -152,12 +153,17 @@ function Rabbit({ seed, t0 }) {
       const want = Math.atan2(live.visit.cx - st.x, live.visit.cz - st.z)
       let d = want - st.yaw; d = Math.atan2(Math.sin(d), Math.cos(d))
       st.yaw += d * Math.min(1, dt * 4)
-      st.headPitchT = -0.35; st.headYawT = Math.sin(t * 1.3) * 0.15
+      st.headPitchT = 0.12; st.headYawT = Math.sin(t * 1.3) * 0.15
       st.earT = Math.sin(t * 5) * 0.12
-      lift = Math.max(0, Math.sin(t * 7)) * 0.025 * (live.visit.talking ? 1 : 0)
+      lift = Math.max(0, Math.sin(t * 7)) * 0.012 * (live.visit.talking ? 1 : 0)
       if (!st.visiting) st.state = 'turn'
+      // she turned or walked away: hop back round in front of her
+      else if (Math.hypot(st.goal.x - st.x, st.goal.y - st.z) > 1.5) st.state = 'turn'
     }
 
+    // sitting up on its hind legs while it talks to her, front paws tucked to its chest
+    st.sitUp = (st.sitUp || 0) + ((st.state === 'talk' ? 1 : 0) - (st.sitUp || 0)) * Math.min(1, dt * 5)
+    bodyPitch += st.sitUp * 0.5; lift += st.sitUp * 0.07; legF -= st.sitUp * 1.1; legB += st.sitUp * 0.3
     st.headYaw += (st.headYawT - st.headYaw) * Math.min(1, dt * 3)
     st.headPitch += (st.headPitchT - st.headPitch) * Math.min(1, dt * 4)
     st.earL += (st.earT + Math.sin(t * 0.7 + seed) * 0.05 - st.earL) * Math.min(1, dt * 6)
@@ -245,11 +251,11 @@ function Visit() {
   const { camera, size } = useThree()
   const v = live.visit
   const tmp = useMemo(() => ({ f: new THREE.Vector3(), p: new THREE.Vector3() }), [])
-  useFrame(() => {
-    const t = live.time, S = useValley.getState()
+  useFrame((_, dtRaw) => {
+    const dt = Math.min(dtRaw, 0.05), t = live.time, S = useValley.getState()
     camera.getWorldDirection(tmp.f); tmp.f.y = 0; tmp.f.normalize()
     // the spot she'd see: on the open walkway a few steps ahead of her
-    const tx = camera.position.x + tmp.f.x * 2.6, tz = camera.position.z + tmp.f.z * 2.6
+    const tx = camera.position.x + tmp.f.x * 2.2, tz = camera.position.z + tmp.f.z * 2.2
     v.cx = camera.position.x; v.cz = camera.position.z
     if (v.phase === 'idle') {
       if (t < v.next || !S.started || S.focus) return
@@ -269,14 +275,19 @@ function Visit() {
         S.set({ chat: { lines: [pick(CHAT.hello), ...mid, CHAT.ask], i: 0, key: Math.random() } })
       } else if (t - v.started > 25) v.phase = 'leave'
     }
-    if (v.phase === 'talk' && !S.chat) v.phase = 'leave'
+    if (v.phase === 'talk' && !useValley.getState().chat) v.phase = 'leave'
     if (v.phase === 'leave' && !v.st.visiting) { v.phase = 'idle'; v.talking = false; v.next = t + 100 + Math.random() * 60; v.st = null }
+    // the flowers lean aside around the visiting bunny, so she can see it
+    const near = v.st && (v.phase === 'come' || v.phase === 'talk') && Math.hypot(v.st.x - v.cx, v.st.z - v.cz) < 5
+    const cu = windUniforms.uClear.value
+    cu.w += ((near ? 1 : 0) - cu.w) * Math.min(1, dt * 2)
+    if (v.st) { cu.x = v.st.x; cu.y = v.st.z }
     // keep the speech bubble above the rabbit's head
     const el = document.getElementById('bunny-bubble')
     if (el && v.st) {
-      tmp.p.set(v.st.x, heightAt(v.st.x, v.st.z) + 0.55, v.st.z).project(camera)
+      tmp.p.set(v.st.x, heightAt(v.st.x, v.st.z) + 0.72, v.st.z).project(camera)
       const x = (tmp.p.x * 0.5 + 0.5) * size.width, y = (-tmp.p.y * 0.5 + 0.5) * size.height
-      el.style.transform = `translate(${Math.min(size.width - 170, Math.max(170, x))}px, ${Math.max(90, y)}px)`
+      el.style.transform = `translate(${Math.min(size.width - 130, Math.max(130, x))}px, ${Math.min(size.height * 0.62, Math.max(270, y))}px)`
     }
   })
   return null

@@ -2,6 +2,10 @@ import { useEffect, useState } from 'react'
 import { useValley } from '../store'
 import { setSound, sfx } from '../audio/ambience'
 import { HER, ME, CHAT } from '../config'
+import { RecordButton, RecResult } from './Recorder'
+import TouchControls from './TouchControls'
+
+const TOUCH = typeof window !== 'undefined' && (window.matchMedia?.('(pointer: coarse)').matches || 'ontouchstart' in window)
 
 const Icon = {
   soundOn: <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9H4z" /><path d="M16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12" fill="none" /></svg>,
@@ -74,7 +78,7 @@ function BunnyChat() {
 }
 
 export default function Overlay() {
-  const { started, scrolled, focus, sound, set } = useValley()
+  const { started, scrolled, focus, sound, moved, chat, set } = useValley()
   const toggleSound = () => { setSound(!sound); set({ sound: !sound }) }
   // sounds start with her first click or key press (browsers only allow audio after a gesture)
   useEffect(() => {
@@ -91,6 +95,7 @@ export default function Overlay() {
         <span className="brand">{HER}'s Dream Garden<small>lilies, roses &amp; sunflowers that never wilt · from {ME}</small></span>
         <nav>
           <DayNightSwitch />
+          <RecordButton />
           <button className="pill" onClick={toggleSound} aria-pressed={sound} title="Nature sounds">
             {sound ? Icon.soundOn : Icon.soundOff}<span>{sound ? 'Sound on' : 'Sound off'}</span>
           </button>
@@ -98,9 +103,10 @@ export default function Overlay() {
         </nav>
       </header>
 
-      <div className={`scroll-hint ${started && scrolled < 0.02 && !focus ? 'on' : ''}`}>
+      <div className={`scroll-hint ${started && !moved && !focus && !chat ? 'on' : ''}`}>
         <span className="track"><span className="dot" /></span>
-        <span>Scroll to wander · tap a photo or a flower</span>
+        <span>{TOUCH ? 'Joystick to walk · drag to look · pinch to go forward / back' : 'WASD or scroll to walk · drag to look · Q / E to float'}</span>
+        <span className="sub">{TOUCH ? 'two fingers up / down to float · double-tap to walk there · tap the birds & photos' : 'Shift to run · double-click to walk there · click the birds & photos'}</span>
       </div>
 
       <div className="journey" aria-hidden="true"><span style={{ transform: `scaleY(${scrolled})` }} /></div>
@@ -110,12 +116,14 @@ export default function Overlay() {
           <>
             <strong>{focus.name}</strong>
             <em>{focus.latin}</em>
-            {focus.frame && <span className="hint3d">move your mouse to look around the memory</span>}
+            {focus.frame && <span className="hint3d">{TOUCH ? 'drag to look around the memory' : 'move your mouse to look around the memory'}</span>}
             <button className="pill" onClick={() => set({ focus: null })}>Back to the garden</button>
           </>
         )}
       </div>
       <BunnyChat />
+      <TouchControls />
+      <RecResult />
     </div>
   )
 }

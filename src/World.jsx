@@ -7,6 +7,7 @@ import Flowers from './flowers/Flowers'
 import PhotoFlowers from './garden/PhotoFlowers'
 import Butterflies from './creatures/Butterflies'
 import Rabbits from './creatures/Rabbits'
+import { RecordTap } from './ui/Recorder'
 import CameraDirector from './camera/CameraDirector'
 import { windUniforms } from './shaders/wind'
 import { live } from './store'
@@ -114,7 +115,7 @@ export default function World({ quality = 'high' }) {
       <Pollen count={q.pollen} />
       <DriftingPetals count={quality === 'low' ? 110 : 200} />
       <LightRays />
-      {REEL ? <><ReelDriver /><ReelCamera /></> : <><CameraDirector /><DayNight /></>}
+      {REEL ? <><ReelDriver /><ReelCamera /></> : <><CameraDirector /><DayNight /><RecordTap /></>}
       {!REEL && <Gallery />}
       {!REEL && <Cockatiels flyers={quality === 'low' ? 2 : 3} />}
       {REEL && <DayNightFlowers />}

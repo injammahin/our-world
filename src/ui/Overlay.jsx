@@ -108,7 +108,7 @@ export default function Overlay() {
       <div className={`scroll-hint ${started && entered && !moved && !focus && !chat ? 'on' : ''}`}>
         <span className="track"><span className="dot" /></span>
         <span>{TOUCH ? 'Joystick to walk · drag to look · pinch to go forward / back' : 'WASD or scroll to walk · drag to look · Q / E to float'}</span>
-        <span className="sub">{TOUCH ? 'two fingers up / down to float · double-tap to walk there · tap the birds & photos' : 'Shift to run · double-click to walk there · click the birds & photos'}</span>
+        <span className="sub">{TOUCH ? 'two fingers up / down to float · double-tap to walk there · tap the birds' : 'Shift to run · double-click to walk there · click the birds'}</span>
       </div>
 
       <div className="journey" aria-hidden="true"><span style={{ transform: `scaleY(${scrolled})` }} /></div>

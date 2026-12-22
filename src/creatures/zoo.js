@@ -40,7 +40,31 @@ export const ZOO = [
   { kind: 'cat', h: 0.34, views: { side: 'cat_sit_35' }, still: true, faces: 'left' },
   { kind: 'cat', h: 0.32, views: { side: 'cat_sit_46' }, still: true },
   { kind: 'cat', h: 0.36, views: { side: 'cat_sit_7' }, still: true },
+  // more residents, from real photos
+  { kind: 'peacock', h: 1.0, views: { side: 'peacock_side_1' } },
+  { kind: 'hen', h: 0.4, views: { side: 'hen_side_1' }, faces: 'left' },
+  { kind: 'peacock', h: 1.0, views: { side: 'peacock_side_2' } },
+  { kind: 'hen', h: 0.4, views: { side: 'hen_side_2' } },
+  { kind: 'duck', h: 0.4, views: { side: 'duck_side_9' } },
+  { kind: 'squirrel', h: 0.2, views: { side: 'squirrel_side_1' } },
+  { kind: 'hedgehog', h: 0.13, views: { side: 'hedgehog_side_1' } },
+  { kind: 'rabbit', h: 0.24, views: { side: 'rabbit_side_7' } },
+  { kind: 'pigeon', h: 0.25, views: { side: 'pigeon_side_7' } },
+  { kind: 'bird', h: 0.12, views: { side: 'bird_side_7' } },
+  { kind: 'bird', h: 0.12, views: { side: 'bird_side_1' }, faces: 'left' },
+  { kind: 'bird', h: 0.13, views: { side: 'bird_side_2' }, faces: 'left' },
+  { kind: 'dog', h: 0.6, views: { side: 'dog_side_1' } },
+  { kind: 'dog', h: 0.62, views: { side: 'dog_side_2' }, faces: 'left' },
+  { kind: 'cat', h: 0.2, views: { side: 'cat_lie_28' }, still: true, faces: 'left' },
+  { kind: 'cat', h: 0.2, views: { side: 'cat_lie_102' }, still: true },
 ]
 
 // real birds gliding high over the garden (wingspan in metres)
-export const FLYERS = []
+export const FLYERS = [
+  { file: 'fly_gull', n: 3, span: 1.3 },
+  { file: 'fly_kite', n: 2, span: 1.5 },
+  { file: 'fly_kestrel', n: 2, span: 0.75, faces: 'left' },
+  { file: 'fly_gull_2', n: 3, span: 1.3 },
+  { file: 'fly_kite_2', n: 2, span: 1.5 },
+  { file: 'fly_kestrel_2', n: 2, span: 0.75 },
+]

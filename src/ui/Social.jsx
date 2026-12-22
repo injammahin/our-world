@@ -11,15 +11,17 @@ export function Lobby() {
   const [name, setName] = useState(() => localStorage.getItem('garden-name') || '')
   const [pick, setPick] = useState(() => Number(localStorage.getItem('garden-avatar') || 0))
   const [tab, setTab] = useState(() => (AVATARS[Number(localStorage.getItem('garden-avatar') || 0)]?.g === 'm' ? 'm' : 'f'))
-  if (entered) return null
   const go = (e) => {
     e?.preventDefault()
     const n = name.trim().slice(0, 18) || 'Guest'
     localStorage.setItem('garden-name', n); localStorage.setItem('garden-avatar', String(pick))
+    sessionStorage.setItem('garden-in', '1') // this tab is inside: a reload brings it straight back in
     join(n, pick)
     set({ entered: true })
     sfx.chime?.(false)
   }
+  useEffect(() => { if (!entered && sessionStorage.getItem('garden-in') && localStorage.getItem('garden-name')) go() }, [])
+  if (entered) return null
   const list = AVATARS.map((a, i) => ({ a, i })).filter(({ a }) => a.g === tab)
   return (
     <div className="lobby">
@@ -189,7 +191,7 @@ function Feed() {
 
 function Online() {
   const status = useNet((s) => s.status), n = useNet((s) => s.roster.length)
-  return <div className={`online ${status}`}><i />{status === 'live' ? `${n + 1} in the garden` : status === 'connecting' ? 'connecting…' : 'playing solo'}</div>
+  return <div className={`online ${status}`}><i />{status === 'live' ? `${n + 1} in the garden` : status === 'connecting' ? 'connecting…' : 'offline · live server not running'}</div>
 }
 
 export function ViewToggle() {

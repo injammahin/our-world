@@ -4,5 +4,3 @@ ff
 *.log
 .DS_Store
 
-# private couple photos: kept on this computer only
-public/gallery/photo*

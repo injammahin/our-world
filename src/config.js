@@ -4,10 +4,10 @@ export const ME = 'Mahin'
 
 /** photo frames standing in the garden: place = how far along the walk (0..1), side = left (-1) / right (1) */
 export const GALLERY = [
-  { src: '/gallery/photo1.jpg', depth: '/gallery/photo1_depth.png', place: 0.07, side: -1, title: 'Our boat day', note: 'just you, me and the green water' },
-  { src: '/gallery/photo2.jpg', depth: '/gallery/photo2_depth.png', place: 0.16, side: 1, title: 'Mirror moment', note: 'you hiding behind the phone, as always' },
-  { src: '/gallery/photo3.jpg', depth: '/gallery/photo3_depth.png', place: 0.26, side: -1, title: 'This hand', note: 'the one I never want to let go of' },
-  { src: '/gallery/photo4.jpg', depth: '/gallery/photo4_depth.png', place: 0.37, side: 1, title: 'Side by side', note: 'wherever the river goes' },
+  { place: 0.07, side: -1, title: 'Our boat day', note: 'just you, me and the green water' },
+  { place: 0.16, side: 1, title: 'Mirror moment', note: 'you hiding behind the phone, as always' },
+  { place: 0.26, side: -1, title: 'This hand', note: 'the one I never want to let go of' },
+  { place: 0.37, side: 1, title: 'Side by side', note: 'wherever the river goes' },
 ]
 
 /** the white rabbit visits now and then and talks as Mahin */

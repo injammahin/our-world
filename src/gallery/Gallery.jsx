@@ -56,8 +56,8 @@ function captionTexture(title, note) {
   return t
 }
 
-// The couple photos stay private (they are not in the repo). When a photo isn't there,
-// the frame shows a soft painted card instead, so the garden still works anywhere.
+// A frame shows its photo (src / depth in config.js) when one is set,
+// otherwise a soft painted card with its caption.
 function placeholder(title) {
   const c = document.createElement('canvas'); c.width = 640; c.height = 800
   const g = c.getContext('2d')
@@ -78,6 +78,7 @@ const FLAT = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1); FLAT.n
 function usePhoto(spot) {
   const [tex, setTex] = useState(() => [placeholder(spot.title), FLAT])
   useEffect(() => {
+    if (!spot.src) return // no photo set: keep the painted card
     let alive = true
     const L = new THREE.TextureLoader()
     L.load(spot.src, (map) => {

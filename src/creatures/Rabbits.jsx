@@ -56,21 +56,25 @@ function Rabbit({ seed, t0 }) {
     st.hiding = false
     // otherwise hop between flowers, often out onto the open path where they are easy to see
     let gx, gz
-    if (R() < 0.4) {
-      const p = PATH.getPointAt(Math.min(1, Math.max(0, st.t0 + (R() - 0.5) * 0.03)))
-      gx = p.x + (R() - 0.5) * 0.8; gz = p.z + (R() - 0.5) * 2
-    } else {
+    {
       const a = R() * Math.PI * 2, d = 1.5 + R() * 3.5
       gx = st.home.x + Math.cos(a) * d; gz = st.home.y + Math.sin(a) * d
-      if (distToPath(gx, gz) > 6) { gx = st.home.x; gz = st.home.y }
     }
     st.goal.set(gx, gz)
   }
 
-  useFrame((_, dtRaw) => {
+  useFrame(({ camera }, dtRaw) => {
     const dt = Math.min(dtRaw, 0.05), t = live.time, o = r.current
     if (!o.root) return
     st.timer -= dt
+    // the garden never ends: a bunny left far behind pops up again somewhere ahead of her
+    const cx = camera.position.x, cz = camera.position.z
+    if (!st.visiting && Math.hypot(st.x - cx, st.z - cz) > 42) {
+      camera.getWorldDirection(o.root.position) // (scratch vector)
+      const f = o.root.position, a = R() < 0.5 ? Math.atan2(f.x, f.z) + (R() - 0.5) * 2.4 : R() * Math.PI * 2, d = 12 + R() * 26
+      st.x = cx + Math.sin(a) * d; st.z = cz + Math.cos(a) * d
+      st.home.set(st.x, st.z); st.goal.set(st.x, st.z); st.state = 'sit'; st.timer = 1 + R() * 3
+    }
     if (st.visiting) {
       // hop over to her and stop in front of her
       st.hiding = false
@@ -255,7 +259,7 @@ function Visit() {
     const dt = Math.min(dtRaw, 0.05), t = live.time, S = useValley.getState()
     camera.getWorldDirection(tmp.f); tmp.f.y = 0; tmp.f.normalize()
     // the spot she'd see: on the open walkway a few steps ahead of her
-    const tx = camera.position.x + tmp.f.x * 2.2, tz = camera.position.z + tmp.f.z * 2.2
+    const tx = camera.position.x + tmp.f.x * 2.6, tz = camera.position.z + tmp.f.z * 2.6
     v.cx = camera.position.x; v.cz = camera.position.z
     if (v.phase === 'idle') {
       if (t < v.next || !S.started || S.focus) return

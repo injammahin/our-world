@@ -6,6 +6,7 @@ export const windUniforms = {
   uPointer: { value: new THREE.Vector3(0, -100, 0) },
   uPointerOn: { value: 0 },
   uWindStrength: { value: 1 },
+  uCam: { value: new THREE.Vector3() }, // the camera, for wrapping the infinite garden around her
   uClear: { value: new THREE.Vector4(0, 0, 0, 0) }, // x, z, -, strength: flowers lean aside around the talking bunny
 }
 
@@ -13,6 +14,11 @@ export const windGLSL = /* glsl */ `
   uniform float uTime, uPointerOn, uWindStrength;
   uniform vec3 uPointer;
   uniform vec4 uClear;
+  uniform vec3 uCam;
+  // the infinite garden: move an instance to its copy nearest the camera (it repeats every T metres)
+  vec3 wrapPos(vec3 p, float T) { vec2 w = p.xz + T * floor((uCam.xz - p.xz) / T + 0.5); return vec3(w.x, p.y, w.y); }
+  // things fade in and out at the edge of their tile, so nothing pops
+  float wrapFade(vec3 p, float T) { vec2 d = abs(p.xz - uCam.xz); return 1.0 - smoothstep(T * 0.5 - T * 0.16, T * 0.5 - 0.5, max(d.x, d.y)); }
   float gustAt(vec2 p, float t) {
     return 0.6 + 0.4 * sin(t * 0.21 + p.x * 0.013) + 0.55 * pow(max(0.5 + 0.5 * sin(t * 0.37 - p.x * 0.05 - p.y * 0.035), 0.0), 6.0);
   }

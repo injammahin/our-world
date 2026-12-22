@@ -1,8 +1,8 @@
-import { useMemo } from 'react'
+import { useMemo, useRef } from 'react'
 import { useFrame, useThree, useLoader } from '@react-three/fiber'
 import * as THREE from 'three'
 import { tod, MOON, NIGHT_TINT } from '../night/tod'
-import { heightAt, groundColor, rng, fbm, noise2, NEAR, PATH, distToPathFast, driftAt, DRIFT_PALETTE, DETAIL_BAND } from './terrain'
+import { heightAt, groundColor, rng, fbm, noise2, NEAR, PATH, distToPathFast, driftAt, DRIFT_PALETTE, DETAIL_BAND, TILE } from './terrain'
 import { windUniforms, windGLSL } from '../shaders/wind'
 
 // golden hour: a low sun ahead and to the left of the walk, so flowers are backlit like the reference photos
@@ -23,9 +23,8 @@ export function SpriteScale() {
 /* ---------------------------------------------------------------- ground */
 export function Terrain() {
   const geo = useMemo(() => {
-    const g = new THREE.PlaneGeometry(700, 700, 260, 260)
+    const g = new THREE.PlaneGeometry(1440, 1440, 300, 300)
     g.rotateX(-Math.PI / 2)
-    g.translate(0, 0, -25)
     const p = g.attributes.position, col = new Float32Array(p.count * 3), c = new THREE.Color()
     for (let i = 0; i < p.count; i++) {
       const x = p.getX(i), z = p.getZ(i), h = heightAt(x, z)
@@ -36,8 +35,14 @@ export function Terrain() {
     g.computeVertexNormals()
     return g
   }, [])
+  // the ground repeats every 480 m: it hops along under her in whole tiles, so it never ends
+  const ref = useRef()
+  useFrame(({ camera }) => {
+    const T = TILE.far, m = ref.current
+    if (m) m.position.set(Math.round(camera.position.x / T) * T, 0, Math.round(camera.position.z / T) * T)
+  })
   return (
-    <mesh geometry={geo} receiveShadow>
+    <mesh ref={ref} geometry={geo} receiveShadow>
       <meshStandardMaterial vertexColors roughness={1} metalness={0} />
     </mesh>
   )
@@ -46,13 +51,14 @@ export function Terrain() {
 /* ---------------------------------------------------------------- grass between the flowers */
 const grassVert = /* glsl */ `
   ${windGLSL}
-  attribute vec4 aOffset;
+  attribute vec4 aOffset0;
   attribute vec3 aShape;
   varying float vK; varying float vSeed; varying float vFog; varying float vLight; varying float vBack;
   uniform vec3 uSun;
   void main() {
+    vec4 aOffset = vec4(wrapPos(aOffset0.xyz, ${TILE.grass.toFixed(1)}), aOffset0.w);
     float k = position.y;
-    vec3 p = vec3(position.x * aShape.y * (1.0 - k * 0.85), k * aShape.x, 0.0);
+    vec3 p = vec3(position.x * aShape.y * (1.0 - k * 0.85), k * aShape.x * wrapFade(aOffset.xyz, ${TILE.grass.toFixed(1)}), 0.0);
     float c = cos(aOffset.w), s = sin(aOffset.w);
     p = vec3(c * p.x - s * p.z, p.y, s * p.x + c * p.z);
     vec3 wp = aOffset.xyz + p;
@@ -98,13 +104,12 @@ export function Grass({ count = 140000 }) {
     const off = new Float32Array(count * 4), shp = new Float32Array(count * 3)
     let n = 0
     for (let tries = 0; n < count && tries < count * 4; tries++) {
-      const pp = PATH.getPointAt(R())
-      const x = pp.x + (R() - 0.5) * 2 * (DETAIL_BAND + 3), z = pp.z + (R() - 0.5) * 3
+      const x = (R() - 0.5) * TILE.grass, z = (R() - 0.5) * TILE.grass
       off.set([x, heightAt(x, z) - 0.02, z, R() * Math.PI], n * 4)
       shp.set([0.14 + R() * 0.26, 0.03 + R() * 0.022, R()], n * 3)
       n++
     }
-    g.setAttribute('aOffset', new THREE.InstancedBufferAttribute(off, 4))
+    g.setAttribute('aOffset0', new THREE.InstancedBufferAttribute(off, 4))
     g.setAttribute('aShape', new THREE.InstancedBufferAttribute(shp, 3))
     g.instanceCount = n
     const mat = new THREE.ShaderMaterial({
@@ -128,17 +133,20 @@ const spriteFlowerVert = /* glsl */ `
   attribute vec3 aCol, aCentre;
   attribute vec4 aShape; // size (m), petals, roundness, rotation
   attribute float aStem;
+  attribute float aWrap; // the tile this sprite repeats in
   varying vec3 vCol, vCentre; varying vec3 vShape; varying float vFog; varying float vGlow;
   void main() {
-    vec3 p = position;
+    vec3 p = wrapPos(position, aWrap);
+    float fade = wrapFade(p, aWrap);
     vec2 root = p.xz;
     float k = clamp(aStem / 1.2, 0.2, 1.2);
     vec2 off = windAt(root, k, 0.16 * aStem, uTime) + pointerPush(root, k, 0.35 * aStem);
     p.xz += off;
     vec4 mv = viewMatrix * vec4(p, 1.0);
     float d = -mv.z;
-    gl_PointSize = clamp(aShape.x * uScale / d, 0.0, 180.0);
-    if (gl_PointSize < 1.2) gl_PointSize = d > 300.0 ? 0.0 : 1.2;
+    // the painted dots are for the distance; up close the real photo flowers take over
+    gl_PointSize = clamp(aShape.x * uScale / d, 0.0, 180.0) * fade * smoothstep(6.0, 11.0, d);
+    if (gl_PointSize < 1.2) gl_PointSize = d > 300.0 || fade < 0.5 ? 0.0 : 1.2;
     vFog = smoothstep(${fogNear}, ${fogFar}, d);
     vGlow = uPointerOn * smoothstep(2.4, 0.0, length(root - uPointer.xz));
     vCol = aCol; vCentre = aCentre; vShape = aShape.yzw;
@@ -191,18 +199,16 @@ export function SpriteFlowers({ count = 360000 }) {
     const R = rng(55)
     const cols = SPRITE_SPECIES.map((s) => s.cols.map((h) => new THREE.Color(h)))
     const pos = new Float32Array(count * 3), col = new Float32Array(count * 3), cen = new Float32Array(count * 3)
-    const shape = new Float32Array(count * 4), stem = new Float32Array(count)
+    const shape = new Float32Array(count * 4), stem = new Float32Array(count), wrap = new Float32Array(count)
     const wsum = SPRITE_SPECIES.reduce((a, s) => a + s.w, 0)
     let n = 0
     for (let tries = 0; n < count && tries < count * 4; tries++) {
-      // a huge garden around the path: dense near, continuing to the horizon
-      const ang = R() * Math.PI * 2, rad = 1.5 + Math.pow(R(), 2.1) * 300
-      const base = PATH.getPointAt(R())
-      const x = base.x + Math.cos(ang) * rad, z = base.z + Math.sin(ang) * rad
-      const dp = distToPathFast(x, z)
-      if (dp < 4) continue
-      if (dp < 9 && R() < 0.6) continue // close to the lens the photo flowers and 3D flowers do the work
-      const dr = driftAt(x, z)
+      // an endless garden: a near tile thick with flowers, and a wide one that carpets the horizon
+      const near = n < count * 0.4, T = near ? TILE.flowers : TILE.far
+      const x = (R() - 0.5) * T, z = (R() - 0.5) * T
+      const dp = 99
+      if (near && R() < 0.5) continue // close by, the photo flowers do most of the work
+      const dr = driftAt(x, z, T)
       let si
       if (R() < 0.55 + 0.35 * dr.amount) si = DRIFT_TO_SPECIES[dr.idx]
       else {
@@ -220,6 +226,7 @@ export function SpriteFlowers({ count = 360000 }) {
       cen.set([ce.r, ce.g, ce.b], n * 3)
       shape.set([(sp.size[0] + R() * (sp.size[1] - sp.size[0])) * 1.6, sp.n, sp.round, R() * 6.28], n * 4)
       stem[n] = st
+      wrap[n] = T
       n++
     }
     const g = new THREE.BufferGeometry()
@@ -228,6 +235,7 @@ export function SpriteFlowers({ count = 360000 }) {
     g.setAttribute('aCentre', new THREE.BufferAttribute(cen.slice(0, n * 3), 3))
     g.setAttribute('aShape', new THREE.BufferAttribute(shape.slice(0, n * 4), 4))
     g.setAttribute('aStem', new THREE.BufferAttribute(stem.slice(0, n), 1))
+    g.setAttribute('aWrap', new THREE.BufferAttribute(wrap.slice(0, n), 1))
     const mat = new THREE.ShaderMaterial({ vertexShader: spriteFlowerVert, fragmentShader: spriteFlowerFrag, uniforms: { ...windUniforms, ...spriteUniforms } })
     const p = new THREE.Points(g, mat)
     p.frustumCulled = false
@@ -244,12 +252,13 @@ const leafVert = /* glsl */ `
   attribute vec4 aLeaf; // size, rotation, shade, height
   varying float vRot; varying float vShade; varying float vFog;
   void main() {
-    vec3 p = position;
+    vec3 p = wrapPos(position, ${TILE.grass.toFixed(1)});
+    float fade = wrapFade(p, ${TILE.grass.toFixed(1)});
     float k = clamp(aLeaf.w / 0.8, 0.1, 1.0);
     p.xz += windAt(p.xz, k, 0.12, uTime) + pointerPush(p.xz, k, 0.25);
     vec4 mv = viewMatrix * vec4(p, 1.0);
     float d = -mv.z;
-    gl_PointSize = d > 120.0 ? 0.0 : clamp(aLeaf.x * uScale / d, 0.0, 160.0);
+    gl_PointSize = d > 120.0 ? 0.0 : clamp(aLeaf.x * uScale / d, 0.0, 160.0) * fade * smoothstep(1.6, 4.5, d);
     vRot = aLeaf.y + sin(uTime * 2.0 + p.x * 3.0) * 0.12; // leaves flutter
     vShade = aLeaf.z;
     vFog = smoothstep(${fogNear}, ${fogFar}, d);
@@ -279,10 +288,7 @@ export function LeafSprites({ count = 220000 }) {
     const pos = new Float32Array(count * 3), leaf = new Float32Array(count * 4)
     let n = 0
     for (let tries = 0; n < count && tries < count * 3; tries++) {
-      const ang = R() * Math.PI * 2, rad = 1.5 + Math.pow(R(), 1.5) * 90
-      const base = PATH.getPointAt(R())
-      const x = base.x + Math.cos(ang) * rad, z = base.z + Math.sin(ang) * rad
-      if (distToPathFast(x, z) < 1.0) continue
+      const x = (R() - 0.5) * TILE.grass, z = (R() - 0.5) * TILE.grass
       const h = 0.05 + Math.pow(R(), 1.4) * 0.75
       pos.set([x, heightAt(x, z) + h, z], n * 3)
       leaf.set([0.09 + R() * 0.16, R() * 6.28, R() * (0.4 + 0.6 * h), h], n * 4)
@@ -410,7 +416,9 @@ export function Sky() {
     },
     [moonTex, g1, g2, g3]
   )
-  return <mesh material={mat} scale={900} renderOrder={-10}><sphereGeometry args={[1, 64, 32]} /></mesh>
+  const sky = useRef()
+  useFrame(({ camera }) => sky.current?.position.copy(camera.position))
+  return <mesh ref={sky} material={mat} scale={900} renderOrder={-10}><sphereGeometry args={[1, 64, 32]} /></mesh>
 }
 
 function cloudTexture() {
@@ -456,9 +464,11 @@ export function Clouds() {
       r.material.color.set('#ffd2b0').lerp(CLOUD_DUSK, tod.uDusk.value)
     })
   })
-  return clouds.map((c, i) => (
+  const grp = useRef()
+  useFrame(({ camera }) => grp.current?.position.set(camera.position.x, 0, camera.position.z))
+  return <group ref={grp}>{clouds.map((c, i) => (
     <sprite key={i} ref={(r) => (refs[i] = r)} position={[c.x, c.y, c.z]} scale={[c.s, c.s * 0.45, 1]} renderOrder={-5}>
       <spriteMaterial map={tex} color="#ffd2b0" transparent opacity={c.o} depthWrite={false} fog={false} />
     </sprite>
-  ))
+  ))}</group>
 }

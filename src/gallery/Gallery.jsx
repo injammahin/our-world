@@ -1,7 +1,7 @@
-import { useMemo } from 'react'
+import { useMemo, useRef } from 'react'
 import { useFrame, useLoader } from '@react-three/fiber'
 import * as THREE from 'three'
-import { PATH, heightAt } from '../world/terrain'
+import { PATH, heightAt, TILE, wrapNear } from '../world/terrain'
 import { GALLERY } from '../config'
 import { live } from '../store'
 import { tod } from '../night/tod'
@@ -85,7 +85,13 @@ function Frame({ spot, index }) {
   }, [pos, spot, w, h, index])
 
   const bulbMat = useMemo(() => new THREE.MeshBasicMaterial({ color: new THREE.Color('#ffd9a0'), toneMapped: false }), [])
+  const grp = useRef()
   useFrame(({ camera }) => {
+    // the gallery repeats every 160 m: stand on the copy nearest her
+    const T = TILE.frames, f = live.frames[index]
+    f.x = wrapNear(spot.x, camera.position.x, T); f.z = wrapNear(spot.z, camera.position.z, T)
+    pos.x = f.x; pos.z = f.z
+    grp.current?.position.copy(pos)
     // the photo gains depth as she walks up to it
     const d = camera.position.distanceTo(pos)
     const near = 1 - THREE.MathUtils.smoothstep(d, 2.2, 9)
@@ -97,7 +103,7 @@ function Frame({ spot, index }) {
 
   const t = 0.07
   return (
-    <group position={pos} rotation={[0, yaw, 0]}>
+    <group ref={grp} position={pos} rotation={[0, yaw, 0]}>
       <mesh material={mat}><planeGeometry args={[w, h, 160, Math.round(160 / (w / h))]} /></mesh>
       {/* back board and frame */}
       <B p={[0, 0, -0.03]} s={[w + 0.06, h + 0.06, 0.03]} c="#3a281c" />

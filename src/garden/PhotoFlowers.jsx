@@ -10,15 +10,15 @@
 //  - Density falls off with distance from the camera path; beyond ~45 m the existing
 //    point-sprite flowers take over, recoloured from the same photos.
 import { useMemo, useEffect } from 'react'
-import { useLoader } from '@react-three/fiber'
+import { useLoader, useFrame } from '@react-three/fiber'
 import * as THREE from 'three'
 import atlas from '../garden-atlas.json'
 import herAtlas from '../her-atlas.json'
 import { SPOTS } from '../gallery/Gallery'
 import { windUniforms, windGLSL } from '../shaders/wind'
-import { rng, noise2, heightAt, distToPathFast, PATH } from '../world/terrain'
+import { rng, noise2p, heightAt, TILE, wrapNear } from '../world/terrain'
 import { SUN, FOG } from '../world/Landscape'
-import { setHeads } from '../store'
+import { setHeads, live } from '../store'
 
 const SPR = Object.fromEntries([
   ...atlas.sprites.map((s) => [s.name, { ...s, tex: 0 }]),
@@ -48,25 +48,27 @@ const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a
 /* ------------------------------------------------------------------ planting */
 function plantGarden(q) {
   const R = rng(2024)
-  const pts = PATH.getSpacedPoints(500)
+  const T = TILE.flowers, rnd = () => (R() - 0.5) * T
+  // the photo frames repeat every 160 m, so keep their copies clear in this 80 m tile
+  const clear = (x, z) => SPOTS.some((f) => {
+    for (const [fx, fz, r] of [[f.x, f.z, 1.5], [f.x + f.n.x * 1.2, f.z + f.n.z * 1.2, 1.3]]) {
+      if (Math.hypot(wrapNear(fx, x, T) - x, wrapNear(fz, z, T) - z) < r) return true
+    }
+    return false
+  })
   const cards = [], stems = [], heads = []
   const card = (o) => cards.push(o)
 
   // flowers: sampled around random points of the path, so they are densest where the camera goes
   let tries = 0
   while (cards.length < q.flowers && tries++ < q.flowers * 14) {
-    const p = pts[Math.floor(R() * pts.length)]
-    const a = R() * Math.PI * 2, r = 0.3 + Math.pow(R(), 1.6) * 44
-    const x = p.x + Math.cos(a) * r, z = p.z + Math.sin(a) * r
-    const dp = distToPathFast(x, z)
-    if (dp < 0.85) continue // a clear walkway (the rabbit hops along it to say hi)
-    // species drifts: poppies and cosmos each grow in their own soft patches
-    if (SPOTS.some((f) => Math.hypot(f.x - x, f.z - z) < 1.5 || Math.hypot(f.x + f.n.x * 1.2 - x, f.z + f.n.z * 1.2 - z) < 1.3)) continue // keep the photo frames clear
-    const fp = noise2(x * 0.085 + 11.3, z * 0.085 - 4.1), fc = noise2(x * 0.085 - 27.7, z * 0.085 + 19.2)
+    const x = rnd(), z = rnd(), dp = 9
+    if (clear(x, z)) continue // keep the photo frames clear
+    const fp = noise2p(x * 0.0875 + 11.3, z * 0.0875 - 4.1, 7), fc = noise2p(x * 0.0875 - 27.7, z * 0.0875 + 19.2, 7)
     const wp = smooth(0.38, 0.62, fp) * 0.55, wc = smooth(0.4, 0.64, fc) * 0.65
-    const wr = smooth(0.36, 0.6, noise2(x * 0.07 + 41.1, z * 0.07 - 13.7)) * 1.25
-    const wl = smooth(0.36, 0.6, noise2(x * 0.07 - 52.3, z * 0.07 + 33.9)) * 1.2
-    const ws = dp > 2.6 ? smooth(0.4, 0.64, noise2(x * 0.06 + 71.7, z * 0.06 + 61.1)) * 1.0 : 0
+    const wr = smooth(0.36, 0.6, noise2p(x * 0.075 + 41.1, z * 0.075 - 13.7, 6)) * 1.25
+    const wl = smooth(0.36, 0.6, noise2p(x * 0.075 - 52.3, z * 0.075 + 33.9, 6)) * 1.2
+    const ws = dp > 2.6 ? smooth(0.4, 0.64, noise2p(x * 0.0625 + 71.7, z * 0.0625 + 61.1, 5)) * 1.0 : 0
     const wsum = wp + wc + wr + wl + ws
     if (R() > Math.max(wp, wc, wr, wl, ws) * 0.8 + 0.12) continue
     const y = heightAt(x, z)
@@ -86,7 +88,7 @@ function plantGarden(q) {
       if (R() < 0.3) plant('sunflower_plant')
       else headOnStem(pickOf(SUNF.heads), x, y, z, 1.0 + R() * 0.55, 0.26 + R() * 0.1, bright, 'sunflower')
     } else if (kind === 'poppy') {
-      const pal = noise2(x * 0.045 + 5, z * 0.045 + 9) < 0.47 ? POPPY.red : POPPY.warm
+      const pal = noise2p(x * 0.05 + 5, z * 0.05 + 9, 4) < 0.47 ? POPPY.red : POPPY.warm
       const roll = R()
       if (roll < 0.3) {
         const n = pal.plants[Math.floor(R() * pal.plants.length)], hr = PLANT_H[n]
@@ -107,7 +109,7 @@ function plantGarden(q) {
         card({ s: SPR.bud_cosmos, x, y, z, h: (hr[0] + R() * (hr[1] - hr[0])) * near, bright, yaw: (R() - 0.5) * 0.5 })
       } else {
         // each patch has a dominant colour, with a few others mixed through it
-        const dom = Math.floor(noise2(x * 0.05 - 3, z * 0.05 + 17) * 3.999 + 0.0001) % 4
+        const dom = Math.floor(noise2p(x * 0.05 - 3, z * 0.05 + 17, 4) * 3.999 + 0.0001) % 4
         const n = COSMOS[R() < 0.7 ? dom : Math.floor(R() * 4)]
         headOnStem(n, x, y, z, (0.58 + R() * 0.42) * near, 0.19 + R() * 0.07, bright, 'cosmos')
       }
@@ -123,19 +125,15 @@ function plantGarden(q) {
     const squash = type === 'cosmos' ? 0.78 + R() * 0.22 : type === 'sunflower' ? 0.85 + R() * 0.15 : 1 // faces seen a little from the side
     card({ s, x, y, z, w, h: h * squash, head: true, H, lx, lz, flex, bright, roll: (R() - 0.5) * (type === 'cosmos' ? 0.6 : 0.25) })
     stems.push({ x, y, z, H, lx, lz, flex, thick: type === 'cosmos' ? 0.0055 : type === 'sunflower' ? 0.014 : 0.0085, tint: 0.85 + R() * 0.25 })
-    if (distToPathFast(x, z) < 12) heads.push({ x: x + lx, y: y + H, z: z + lz, type, s: flex / 0.16 })
+    heads.push({ bx: x + lx, bz: z + lz, x: x + lx, y: y + H, z: z + lz, type, s: flex / 0.16 })
   }
 
   // foliage: poppy leaves under poppies, feathery cosmos leaves under cosmos, broad leaves between
   const nFlowers = cards.length
   tries = 0
   while (cards.length - nFlowers < q.leaves && tries++ < q.leaves * 8) {
-    const p = pts[Math.floor(R() * pts.length)]
-    const a = R() * Math.PI * 2, r = 0.3 + Math.pow(R(), 1.35) * 26
-    const x = p.x + Math.cos(a) * r, z = p.z + Math.sin(a) * r
-    const dp = distToPathFast(x, z)
-    if (dp < 0.4) continue
-    const fp = noise2(x * 0.085 + 11.3, z * 0.085 - 4.1), fc = noise2(x * 0.085 - 27.7, z * 0.085 + 19.2)
+    const x = rnd(), z = rnd(), dp = 9
+    const fp = noise2p(x * 0.0875 + 11.3, z * 0.0875 - 4.1, 7), fc = noise2p(x * 0.0875 - 27.7, z * 0.0875 + 19.2, 7)
     const pick = R()
     const n = fp > 0.5 && pick < 0.7 ? 'leaf_poppy' : fc > 0.5 && pick < 0.7 ? 'leaf_cosmos' : R() < 0.55 ? 'leaf_broad' : 'leaf_stem'
     card({ s: SPR[n], x, y: heightAt(x, z), z, h: (0.26 + R() * 0.36) * (dp < 1.2 ? 0.7 : 1), bright: 0.72 + R() * 0.2, yaw: (R() - 0.5) * 1.1 })
@@ -146,7 +144,7 @@ function plantGarden(q) {
 /* ------------------------------------------------------------------ shaders */
 const cardVert = /* glsl */ `
   ${windGLSL}
-  attribute vec3 iPos;   // ground root
+  attribute vec3 iPos0;   // ground root (in the garden tile)
   attribute vec4 iRect;  // atlas uv rect
   attribute vec4 iSize;  // width, height (m), anchor u, anchor v
   attribute vec4 iStem;  // stem height (0 = stands on the ground), lean x, lean z, flex
@@ -154,8 +152,9 @@ const cardVert = /* glsl */ `
   uniform vec3 uSun;
   varying vec2 vUv; varying float vFog; varying float vShade; varying float vBack;
   void main() {
+    vec3 iPos = wrapPos(iPos0, ${TILE.flowers.toFixed(1)});
     vec2 c = uv;
-    vec2 local = vec2((c.x - iSize.z) * iSize.x, (c.y - iSize.w) * iSize.y);
+    vec2 local = vec2((c.x - iSize.z) * iSize.x, (c.y - iSize.w) * iSize.y) * wrapFade(iPos, ${TILE.flowers.toFixed(1)});
     vec3 toCam = cameraPosition - iPos;
     float yaw = atan(toCam.x, toCam.z) + iMisc.y;
     vec3 fwd = vec3(sin(yaw), 0.0, cos(yaw));
@@ -172,7 +171,7 @@ const cardVert = /* glsl */ `
     } else {
       // flower head riding on the tip of its 3D stem (same wind maths as the stem)
       vec2 off = windAt(iPos.xz, 1.0, iStem.w, uTime) + pointerPush(iPos.xz, 1.0, iStem.w * 2.2);
-      vec3 tip = iPos + vec3(iStem.y, iStem.x, iStem.z) + vec3(off.x, -dot(off, off) * 0.6, off.y);
+      vec3 tip = iPos + vec3(iStem.y, iStem.x, iStem.z) * wrapFade(iPos, ${TILE.flowers.toFixed(1)}) + vec3(off.x, -dot(off, off) * 0.6, off.y);
       float cr = cos(iMisc.z), sr = sin(iMisc.z);
       vec2 l = vec2(cr * local.x - sr * local.y, sr * local.x + cr * local.y);
       wp = tip + right * l.x + vec3(0.0, l.y, 0.0) + fwd * 0.018;
@@ -200,10 +199,12 @@ const cardFrag = /* glsl */ `
 `
 const stemVert = /* glsl */ `
   ${windGLSL}
-  attribute vec3 iPos; attribute vec4 iStem; attribute vec2 iLook; // thickness, tint
+  attribute vec3 iPos0; attribute vec4 iStem0; attribute vec2 iLook; // thickness, tint
   uniform vec3 uSun;
   varying float vSide; varying float vK; varying float vFog; varying float vBack; varying float vTint;
   void main() {
+    vec3 iPos = wrapPos(iPos0, ${TILE.flowers.toFixed(1)});
+    vec4 iStem = iStem0 * vec4(wrapFade(iPos, ${TILE.flowers.toFixed(1)}), 1.0, 1.0, 1.0);
     float k = uv.y;
     vec2 off = windAt(iPos.xz, k, iStem.w, uTime) + pointerPush(iPos.xz, k, iStem.w * 2.2);
     vec3 p = iPos + vec3(iStem.y * k * k, iStem.x * k, iStem.z * k * k) + vec3(off.x, -dot(off, off) * 0.6, off.y);
@@ -248,7 +249,7 @@ function cardMesh(cards, tex, uniforms) {
     stem.set(c.head ? [c.H, c.lx, c.lz, c.flex] : [0, 0, 0, 0.16 * (h / 0.8)], i * 4)
     misc.set([c.bright, c.head ? 0 : c.yaw, c.roll || 0, 0], i * 4)
   })
-  g.setAttribute('iPos', new THREE.InstancedBufferAttribute(pos, 3))
+  g.setAttribute('iPos0', new THREE.InstancedBufferAttribute(pos, 3))
   g.setAttribute('iRect', new THREE.InstancedBufferAttribute(rect, 4))
   g.setAttribute('iSize', new THREE.InstancedBufferAttribute(size, 4))
   g.setAttribute('iStem', new THREE.InstancedBufferAttribute(stem, 4))
@@ -277,8 +278,8 @@ function stemMesh(stems, uniforms) {
     stem.set([s.H, s.lx, s.lz, s.flex], i * 4)
     look.set([s.thick, s.tint], i * 2)
   })
-  g.setAttribute('iPos', new THREE.InstancedBufferAttribute(pos, 3))
-  g.setAttribute('iStem', new THREE.InstancedBufferAttribute(stem, 4))
+  g.setAttribute('iPos0', new THREE.InstancedBufferAttribute(pos, 3))
+  g.setAttribute('iStem0', new THREE.InstancedBufferAttribute(stem, 4))
   g.setAttribute('iLook', new THREE.InstancedBufferAttribute(look, 2))
   g.instanceCount = n
   const m = new THREE.ShaderMaterial({
@@ -307,6 +308,12 @@ export default function PhotoFlowers({ quality = 'high' }) {
     return { cards: cardMesh(cards.filter((c) => !c.s.tex), tex, uniforms), herCards: cardMesh(cards.filter((c) => c.s.tex), herTex, uniforms), stems: stemMesh(stems, uniforms) }
   }, [tex, herTex, quality])
   useEffect(() => () => setHeads('photo', []), [])
+  let tick = 0
+  useFrame(({ camera }) => {
+    if (tick++ % 8) return
+    const T = TILE.flowers, cx = camera.position.x, cz = camera.position.z
+    for (const h of live.headSets.photo || []) { h.x = wrapNear(h.bx, cx, T); h.z = wrapNear(h.bz, cz, T) }
+  })
   return (
     <group>
       <primitive object={stems} />

@@ -9,6 +9,9 @@ import Butterflies from './creatures/Butterflies'
 import Rabbits from './creatures/Rabbits'
 import { RecordTap } from './ui/Recorder'
 import CameraDirector from './camera/CameraDirector'
+import Planets from './night/Planets'
+import Peacocks from './creatures/Peacock'
+import Pets from './creatures/Pets'
 import { windUniforms } from './shaders/wind'
 import { live } from './store'
 import { REEL, reel, tod } from './night/tod'
@@ -102,6 +105,7 @@ export default function World({ quality = 'high' }) {
       <hemisphereLight args={['#ffd9b4', '#4f6a2a', 1.05]} />
       <Sun mapSize={q.shadows} />
       <Sky />
+      {!REEL && <Planets />}
       <Clouds />
       <Terrain />
       <Grass count={REEL ? Math.round(q.grass * 0.5) : q.grass} />
@@ -118,6 +122,8 @@ export default function World({ quality = 'high' }) {
       {REEL ? <><ReelDriver /><ReelCamera /></> : <><CameraDirector /><DayNight /><RecordTap /></>}
       {!REEL && <Gallery />}
       {!REEL && <Cockatiels flyers={quality === 'low' ? 2 : 3} />}
+      {!REEL && <Peacocks />}
+      {!REEL && <Pets />}
       {REEL && <DayNightFlowers />}
       {REEL && <NightFlowers />}
       <Fireflies count={q.fireflies} />

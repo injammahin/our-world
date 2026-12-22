@@ -1,19 +1,28 @@
 import { useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
 import * as THREE from 'three'
-import { heightAt } from '../world/terrain'
+import { heightAt, TILE, wrapNear } from '../world/terrain'
 import { live } from '../store'
 import { SPOTS } from '../gallery/Gallery'
 import { sfx } from '../audio/ambience'
 
 // her cockatiels: soft grey body, white wing bar, lemon-yellow face and crest, orange cheek patches
 const mat = (c, r = 0.75, sheen = 0.1) => new THREE.MeshStandardMaterial({ color: c, roughness: r, emissive: c, emissiveIntensity: sheen })
-const M = {
-  body: mat('#b4b0ab'), dark: mat('#8f8a84'), face: mat('#f8de6e', 0.6, 0.18), cheek: mat('#f2873a', 0.5, 0.2),
-  white: mat('#f5f3ef', 0.7, 0.15), beak: mat('#d7c3b1', 0.4), eye: new THREE.MeshStandardMaterial({ color: '#140e0e', roughness: 0.15 }),
-  glint: new THREE.MeshBasicMaterial({ color: '#ffffff' }), feet: mat('#c9a59a'),
+const eye = new THREE.MeshStandardMaterial({ color: '#140e0e', roughness: 0.15 }), glint = new THREE.MeshBasicMaterial({ color: '#ffffff' })
+function palette(c) {
+  const P = { body: mat(c.body), dark: mat(c.dark), face: mat(c.face, 0.6, 0.18), cheek: mat(c.cheek, 0.5, 0.2), white: mat(c.white, 0.7, 0.15),
+    beak: mat(c.beak, 0.4), crest: mat(c.crest, 0.6, 0.2), feet: mat(c.feet || '#c9a59a'), eye, glint, ...c.extra }
+  for (const m of [P.body, P.dark, P.white]) m.side = THREE.DoubleSide
+  return { ...c, M: P }
 }
-for (const m of [M.body, M.dark, M.white]) m.side = THREE.DoubleSide
+/** her aviary: grey cockatiels, a pink (Major Mitchell's) cockatoo and a great hornbill */
+export const SPECIES = {
+  cockatiel: palette({ body: '#b4b0ab', dark: '#8f8a84', face: '#f8de6e', cheek: '#f2873a', white: '#f5f3ef', beak: '#d7c3b1', crest: '#f8de6e', scale: 1.7, crestK: 1, beakK: 1, call: 'cockatiel', flap: 15 }),
+  cockatoo: palette({ body: '#f4b9bd', dark: '#f6e9e7', face: '#f7c6c4', cheek: '#f4b9bd', white: '#fbf3f1', beak: '#d9cfc8', crest: '#e8402c', scale: 2.2, crestK: 1.9, beakK: 1.3, call: 'cockatoo', flap: 12 }),
+  sparrow: palette({ body: '#8d9197', dark: '#6c7075', face: '#dcdde0', cheek: '#e8a874', white: '#f4f2ee', beak: '#2b2a2a', crest: '#8d9197', scale: 1.15, crestK: 0.7, beakK: 0.8, call: 'sparrow', flap: 22 }),
+  hornbill: palette({ body: '#1d1b1c', dark: '#151314', face: '#222021', cheek: '#222021', white: '#f2efe8', beak: '#f2b632', crest: '#1d1b1c', scale: 3.2, crestK: 0, beakK: 2.6, call: 'hornbill', flap: 7 }),
+}
+const M = SPECIES.cockatiel.M
 
 // shared geometry: built once, used by every bird
 const G = (() => {
@@ -40,7 +49,8 @@ const G = (() => {
 })()
 const S = ({ m, p, s }) => <mesh geometry={G.sph} material={m} position={p} scale={s} castShadow />
 
-function Bird({ wings, perched }) {
+export function Bird({ wings, perched, sp = SPECIES.cockatiel }) {
+  const M = sp.M
   return (
     <group>
       <mesh geometry={G.body} material={M.body} castShadow />
@@ -57,8 +67,11 @@ function Bird({ wings, perched }) {
             <S m={M.glint} p={[s * 0.002, 0.003, 0.005]} s={0.0018} />
           </group>
         ))}
-        <mesh material={M.beak} position={[0, -0.008, 0.034]} rotation={[Math.PI / 2 + 0.5, 0, 0]}><coneGeometry args={[0.009, 0.02, 10]} /></mesh>
-        {G.crest.map((g, i) => <mesh key={i} geometry={g} material={M.face} position={[(i - 1) * 0.006, 0.022, 0.008]} />)}
+        <group scale={sp.beakK} position={[0, -0.008, 0.03]}>
+          <mesh material={M.beak} position={[0, 0, 0.004 * sp.beakK]} rotation={[Math.PI / 2 + 0.5 / sp.beakK, 0, 0]}><coneGeometry args={[0.009, 0.02, 10]} /></mesh>
+          {sp.call === 'hornbill' && <mesh material={M.beak} position={[0, 0.011, 0.002]} scale={[0.008, 0.006, 0.014]} geometry={G.sph} />}
+        </group>
+        {sp.crestK > 0 && G.crest.map((g, i) => <mesh key={i} geometry={g} material={sp.call === 'cockatoo' && i === 1 ? M.white : M.crest} position={[(i - 1) * 0.006, 0.022, 0.008]} scale={sp.crestK} />)}
       </group>
       {[1, -1].map((s) => (
         <group key={s} ref={(o) => (wings.current[s > 0 ? 0 : 1] = o)} position={[s * 0.03, 0.02, 0.03]} scale={[s, 1, 1]}>
@@ -74,14 +87,14 @@ function Bird({ wings, perched }) {
 const ZERO = new THREE.Vector3(), Z = new THREE.Vector3(0, 0, 1), UP = new THREE.Vector3(0, 1, 0)
 const panOf = (v, camera, tmp) => { const sp = tmp.copy(v).project(camera); return Math.max(-1, Math.min(1, sp.x)) }
 
-function Flyer({ seed }) {
+function Flyer({ seed, sp = SPECIES.cockatiel }) {
   const root = useRef(), wings = useRef([])
   const st = useMemo(() => ({ a: seed * 2.1, r: 4 + (seed % 3) * 1.7, h: 2.2 + (seed % 2) * 1.3, sp: 0.32 + seed * 0.05, c: new THREE.Vector3(), prev: new THREE.Vector3(), init: false, spin: 0, boost: 0 }), [seed])
   const tmp = useMemo(() => ({ f: new THREE.Vector3(), p: new THREE.Vector3(), s: new THREE.Vector3(), q: new THREE.Quaternion(), roll: new THREE.Quaternion(), m: new THREE.Matrix4() }), [])
   const cam = useRef()
   // tap a flying bird: it does a happy barrel roll, speeds up and sings
   useMemo(() => {
-    live.birds[seed] = { pos: new THREE.Vector3(), r: 0.32, tap: () => { st.spin = 1; st.boost = 1; sfx.flutter(); if (cam.current) sfx.cockatiel(panOf(live.birds[seed].pos, cam.current, tmp.s)) } }
+    live.birds[seed] = { pos: new THREE.Vector3(), r: 0.32 * sp.scale / 1.7, tap: () => { st.spin = 1; st.boost = 1; sfx.flutter(sp.call === 'hornbill' ? 1.4 : 1); if (cam.current) sfx[sp.call](panOf(live.birds[seed].pos, cam.current, tmp.s)) } }
   }, [seed])
   useFrame(({ camera }, dtRaw) => {
     const dt = Math.min(dtRaw, 0.05), t = live.time, o = root.current
@@ -109,21 +122,22 @@ function Flyer({ seed }) {
     }
     // flap, then glide for a moment
     const glide = Math.sin(t * 0.6 + seed * 1.7) > 0.55 && st.boost < 0.2
-    const flap = glide ? 0.1 + Math.sin(t * 2) * 0.05 : Math.sin(t * (15 + st.boost * 8) + seed) * 0.85
+    const flap = glide ? 0.1 + Math.sin(t * 2) * 0.05 : Math.sin(t * (sp.flap + st.boost * 8) + seed) * 0.85
     wings.current.forEach((w, i) => w && (w.rotation.z = i ? -flap : flap))  // the left wing is mirrored
     // a happy whistle now and then, from where the bird is
     if (Math.random() < dt * 0.06) {
       const px = panOf(o.position, camera, tmp.s)
-      if (Math.abs(px) < 1) sfx.cockatiel(px)
+      if (Math.abs(px) < 1) sfx[sp.call](px)
     }
   })
-  return <group ref={root} scale={1.7}><Bird wings={wings} /></group>
+  return <group ref={root} scale={sp.scale}><Bird wings={wings} sp={sp} /></group>
 }
 
 /** sits on a photo frame; touch it and it takes off with a flutter, loops over the garden and comes back */
 function Percher({ spot, seed }) {
   const root = useRef(), tilt = useRef(), wings = useRef([])
-  const pos = useMemo(() => new THREE.Vector3(spot.x + spot.n.z * 0.3, spot.y + 0.62 + 1.45 + 0.13, spot.z - spot.n.x * 0.3), [spot])
+  const base = useMemo(() => new THREE.Vector3(spot.x + spot.n.z * 0.3, spot.y + 0.62 + 1.45 + 0.13, spot.z - spot.n.x * 0.3), [spot])
+  const pos = useMemo(() => base.clone(), [base])
   const perchQ = useMemo(() => new THREE.Quaternion().setFromAxisAngle(UP, Math.atan2(spot.n.x, spot.n.z)), [spot])
   const st = useMemo(() => ({ fly: false, u: 0, A: new THREE.Vector3(), B: new THREE.Vector3(), R: 5, H: 3, dur: 11, sang: false }), [])
   const tmp = useMemo(() => ({ p: new THREE.Vector3(), n: new THREE.Vector3(), s: new THREE.Vector3(), q: new THREE.Quaternion(), m: new THREE.Matrix4() }), [])
@@ -153,6 +167,8 @@ function Percher({ spot, seed }) {
     const dt = Math.min(dtRaw, 0.05), t = live.time, o = root.current
     if (!o) return
     cam.current = camera
+    // its frame repeats every 160 m across the endless garden; perch on the copy nearest her
+    if (!st.fly) { pos.x = wrapNear(base.x, camera.position.x, TILE.frames); pos.z = wrapNear(base.z, camera.position.z, TILE.frames) }
     const head = o.getObjectByName('head')
     if (st.fly) {
       st.u += dt
@@ -196,6 +212,8 @@ export default function Cockatiels({ flyers = 3 }) {
   return (
     <>
       {Array.from({ length: flyers }, (_, i) => <Flyer key={i} seed={i + 1} />)}
+      <Flyer seed={6} sp={SPECIES.cockatoo} />
+      <Flyer seed={7} sp={SPECIES.hornbill} />
       {SPOTS.filter((_, i) => i % 2 === 0).map((s, i) => <Percher key={i} spot={s} seed={i + 4} />)}
     </>
   )

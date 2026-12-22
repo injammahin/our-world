@@ -88,6 +88,28 @@ function tone(type, f0, f1, t, dur, peak, pan = 0, dest = master) {
   p.pan.value = pan; env(g, t, peak, Math.min(0.02, dur * 0.3), dur)
   o.connect(g).connect(p).connect(dest); o.start(t); o.stop(t + dur + 0.05)
 }
+
+/** a voiced sound: an oscillator following a pitch contour, shaped by one or two formant filters */
+function voice(type, contour, t, dur, peak, pan, f1, q = 3, f2 = 0) {
+  const o = ctx.createOscillator(), g = ctx.createGain(), p = ctx.createStereoPanner(), bp = ctx.createBiquadFilter()
+  o.type = type
+  contour.forEach(([f, at], i) => (i ? o.frequency.exponentialRampToValueAtTime(f, t + at) : o.frequency.setValueAtTime(f, t)))
+  bp.type = 'bandpass'; bp.frequency.value = f1; bp.Q.value = q
+  p.pan.value = pan
+  g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(peak, t + Math.min(0.03, dur * 0.2))
+  g.gain.setValueAtTime(peak, t + dur * 0.7); g.gain.exponentialRampToValueAtTime(0.0001, t + dur)
+  o.connect(bp).connect(g).connect(p).connect(master)
+  if (f2) { const b2 = ctx.createBiquadFilter(); b2.type = 'bandpass'; b2.frequency.value = f2; b2.Q.value = q; o.connect(b2).connect(g) }
+  o.start(t); o.stop(t + dur + 0.05)
+}
+let hitBuf = null
+function noiseHit(t, dur, peak, f) {
+  if (!hitBuf) { hitBuf = ctx.createBuffer(1, ctx.sampleRate * 0.2, ctx.sampleRate); const d = hitBuf.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1 }
+  const src = ctx.createBufferSource(), bp = ctx.createBiquadFilter(), g = ctx.createGain()
+  src.buffer = hitBuf; bp.type = 'bandpass'; bp.frequency.value = f; bp.Q.value = 1.2
+  g.gain.setValueAtTime(peak, t); g.gain.exponentialRampToValueAtTime(0.0001, t + dur)
+  src.connect(bp).connect(g).connect(master); src.start(t); src.stop(t + dur + 0.02)
+}
 export const sfx = {
   /** a cockatiel: a rising "wheee" then the cheeky "wit-wooo" wolf whistle, sometimes a chirpy trill */
   cockatiel(pan = 0) {
@@ -134,6 +156,51 @@ export const sfx = {
       src.buffer = flapBuf; bp.type = 'bandpass'; bp.frequency.value = 900 + Math.random() * 700; bp.Q.value = 0.9
       g.gain.value = 0.22 * (1 - i / (n + 2))
       src.connect(bp).connect(g).connect(master); src.start(t)
+    }
+  },
+  /** pink cockatoo: a cheeky two-part squawk, softened so it stays cute */
+  cockatoo(pan = 0) {
+    if (!ready()) return
+    const t = ctx.currentTime + 0.02
+    voice('sawtooth', [[1100, 0], [1500, 0.06], [1250, 0.16]], t, 0.18, 0.04, pan, 2200, 4)
+    voice('sawtooth', [[1300, 0], [1700, 0.05], [1100, 0.2]], t + 0.24, 0.22, 0.035, pan, 2400, 4)
+  },
+  /** hornbill: a deep, hollow "kok-kok-kok" */
+  hornbill(pan = 0) {
+    if (!ready()) return
+    const t = ctx.currentTime + 0.02
+    for (let i = 0; i < 3; i++) voice('square', [[420, 0], [330, 0.09]], t + i * 0.2, 0.11, 0.05, pan, 700, 3)
+  },
+  /** sparrows (chorui): bright little cheeps */
+  sparrow(pan = 0) {
+    if (!ready()) return
+    const t = ctx.currentTime + 0.02, n = 2 + Math.floor(Math.random() * 4)
+    for (let i = 0; i < n; i++) { const f = 3600 + Math.random() * 900; tone('sine', f, f * 0.72, t + i * (0.11 + Math.random() * 0.05), 0.06, 0.04, pan + (Math.random() - 0.5) * 0.4) }
+  },
+  /** peacock: the famous ringing "kee-AWW" (twice) */
+  peacock(pan = 0) {
+    if (!ready()) return
+    const t = ctx.currentTime + 0.02
+    for (let k = 0; k < 2; k++) {
+      const s = t + k * 0.75
+      voice('sawtooth', [[780, 0], [1150, 0.12]], s, 0.16, 0.035, pan, 1600, 5)
+      voice('sawtooth', [[1250, 0], [1100, 0.1], [700, 0.36]], s + 0.18, 0.4, 0.045, pan, 1400, 5)
+    }
+  },
+  /** kitten: a soft "mew" */
+  meow() {
+    if (!ready()) return
+    const t = ctx.currentTime + 0.02, b = 620 + Math.random() * 120
+    voice('sawtooth', [[b, 0], [b * 1.45, 0.16], [b * 1.3, 0.3], [b * 0.85, 0.55]], t, 0.6, 0.05, 0, 1300, 3, 2600)
+  },
+  /** puppy: two happy yips */
+  bark() {
+    if (!ready()) return
+    const t = ctx.currentTime + 0.02
+    for (let i = 0; i < 2; i++) {
+      const s = t + i * 0.22
+      voice('sawtooth', [[520, 0], [720, 0.03], [420, 0.12]], s, 0.13, 0.08, 0.2, 1100, 2.5)
+      noiseHit(s, 0.06, 0.05, 1500)
     }
   },
   /** her click on a photo: a warm music-box note */

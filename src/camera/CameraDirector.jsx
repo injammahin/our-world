@@ -27,6 +27,7 @@ function keepInGarden(s) {
 }
 
 const WALK = 2.4, RUN = 5 // m/s
+const EYE = 1.6, LOOK = -0.16 // standing eye height (m) and a gentle downward gaze over the flower heads
 const KEYS = {}
 
 /**
@@ -42,14 +43,15 @@ export default function CameraDirector() {
   const s = useMemo(() => {
     const p0 = PATH.getPointAt(0), p1 = PATH.getPointAt(0.03)
     return {
-      x: p0.x, z: p0.z, h: 0.88, hT: 0.88, vx: 0, vz: 0, dash: 0, slide: 0, phase: 0,
-      yaw: Math.atan2(p1.x - p0.x, p1.z - p0.z), yawT: 0, pitch: -0.04, pitchT: -0.04, f: 0, intro: 0,
+      x: p0.x, z: p0.z, h: EYE, hT: EYE, vx: 0, vz: 0, dash: 0, slide: 0, phase: 0,
+      yaw: Math.atan2(p1.x - p0.x, p1.z - p0.z), yawT: 0, pitch: LOOK, pitchT: LOOK, f: 0, intro: 0,
       lastInput: 0, drag: null, moved: 0, pointerT: 0, cx: 0, cy: 0, cxS: 0, cyS: 0, goto: null, lastTap: null,
       pts: new Map(), pinch: null,
       pos: new THREE.Vector3(), look: new THREE.Vector3(), focusPos: new THREE.Vector3(), focusLook: new THREE.Vector3(),
     }
   }, [])
   s.yawT ||= s.yaw
+  if (typeof window !== 'undefined') window.__cam = s // console: __cam.x = 500 to jump across the garden
   const tmp = useMemo(() => ({ a: new THREE.Vector3(), b: new THREE.Vector3(), ray: new THREE.Raycaster(), ndc: new THREE.Vector2(), q: new THREE.Vector3(), w: new THREE.Vector3() }), [])
   const fTween = useRef()
 
@@ -283,7 +285,7 @@ export default function CameraDirector() {
     s.yawT += turn * 1.7 * dt
     s.hT = clamp(s.hT + lift * 1.6 * dt, 0.45, 7)
     // the bunny is coming to talk: float back down to meet it
-    if ((live.visit.phase === 'come' || live.visit.phase === 'talk') && !lift && s.hT > 1.3) s.hT = damp(s.hT, 0.88, 1.2, dt)
+    if ((live.visit.phase === 'come' || live.visit.phase === 'talk') && !lift && s.hT > EYE + 0.5) s.hT = damp(s.hT, EYE, 1.2, dt)
     const run = KEYS.ShiftLeft || KEYS.ShiftRight || Math.hypot(inp.joy.x, inp.joy.y) > 0.92
     const sp = run ? RUN : WALK
     const fx = Math.sin(s.yaw), fz = Math.cos(s.yaw), rx = -fz, rz = fx
@@ -303,14 +305,13 @@ export default function CameraDirector() {
     s.dash -= d1; s.slide -= s1
     s.x += s.vx * dt + fx * d1 + rx * s1
     s.z += s.vz * dt + fz * d1 + rz * s1
-    keepInGarden(s)
     const speed = Math.hypot(s.vx, s.vz) + Math.abs(d1 / Math.max(dt, 1e-3)) * 0.3
     s.phase += speed * dt * 4.2
 
     // ---- look: while the rabbit talks, glance down at it; otherwise breathe a little when idle
     const idle = t - s.lastInput
-    if (live.visit.phase === 'talk' && !s.drag) { s.pitchT = damp(s.pitchT, -0.3, 2, dt); s.lifted = false }
-    else if (!s.lifted && !s.drag && s.pts.size === 0) { s.pitchT = damp(s.pitchT, -0.04, 1.5, dt); if (Math.abs(s.pitchT + 0.04) < 0.01 || idle < 0.2) s.lifted = true }
+    if (live.visit.phase === 'talk' && !s.drag) { s.pitchT = damp(s.pitchT, -0.48, 2, dt); s.lifted = false }
+    else if (!s.lifted && !s.drag && s.pts.size === 0) { s.pitchT = damp(s.pitchT, LOOK, 1.5, dt); if (Math.abs(s.pitchT - LOOK) < 0.01 || idle < 0.2) s.lifted = true }
     else if (!s.drag && idle > 8 && !s.goto) s.yawT += Math.sin(t * 0.05) * 0.02 * dt
     s.cxS = damp(s.cxS, s.cx, 2, dt)
     s.cyS = damp(s.cyS, s.cy, 2, dt)
@@ -320,7 +321,7 @@ export default function CameraDirector() {
     windUniforms.uPointerOn.value = damp(windUniforms.uPointerOn.value, t - s.pointerT < 1.5 ? 1 : 0, 3, dt)
 
     // ---- pose: eye just above the flower heads, with a soft walking bob
-    const walk = Math.min(1, speed / WALK) * (s.h < 2 ? 1 : 0.3)
+    const walk = Math.min(1, speed / WALK) * (s.h < 2.4 ? 1 : 0.3)
     const gy = heightAt(s.x, s.z)
     const ey = gy + s.h + Math.sin(t * 0.6) * 0.02 + Math.sin(s.phase * 2) * 0.03 * walk
     const yaw = s.yaw + s.cxS * -0.12, pitch = s.pitch + s.cyS * 0.06
@@ -345,7 +346,8 @@ export default function CameraDirector() {
     s.pos.y = Math.max(s.pos.y, heightAt(s.pos.x, s.pos.z) + 0.3)
     camera.position.copy(s.pos)
     camera.lookAt(s.look)
-    const prog = clamp((PTS[0].z - s.z) / (PTS[0].z - PTS[PTS.length - 1].z), 0, 1)
+    windUniforms.uCam.value.copy(s.pos) // the infinite garden wraps around her
+    const prog = clamp(Math.hypot(s.x - PTS[0].x, s.z - PTS[0].z) / 120, 0, 1)
     if (Math.abs(st.scrolled - prog) > 0.01) st.set({ scrolled: prog })
   })
   return null

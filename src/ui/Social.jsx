@@ -196,7 +196,7 @@ export function ViewToggle() {
   const view = useValley((s) => s.view), set = useValley((s) => s.set)
   const eye = view === 'first'
   return (
-    <button className={`pill view ${eye ? 'is-eye' : ''}`} onClick={() => set({ view: eye ? 'third' : 'first' })} aria-pressed={eye}
+    <button className={`pill view ${eye ? 'is-eye' : ''}`} onClick={() => { const v = eye ? 'third' : 'first'; localStorage.setItem('garden-view', v); set({ view: v }) }} aria-pressed={eye}
       title={eye ? 'Show my character' : 'See through my own eyes'}>
       {eye
         ? <svg viewBox="0 0 24 24"><circle cx="12" cy="7" r="3.2" /><path d="M6 21c0-4 2.7-7 6-7s6 3 6 7" fill="none" /></svg>

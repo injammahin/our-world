@@ -316,9 +316,6 @@ export default function CameraDirector() {
     s.z += s.vz * dt + fz * d1 + rz * s1
     const speed = Math.hypot(s.vx, s.vz) + Math.abs(d1 / Math.max(dt, 1e-3)) * 0.3
     s.phase += speed * dt * 4.2
-    // soft footsteps on the grass, one per stride
-    const step = Math.floor(s.phase / Math.PI)
-    if (step !== s.lastStep) { if (speed > 0.6 && s.h < EYE + 0.4) sfx.step?.(Math.min(1, speed / RUN)); s.lastStep = step }
     // when running, the view widens a little (no shaking)
     const fovT = 55 + 6 * THREE.MathUtils.smoothstep(speed, WALK, RUN + 1)
     if (Math.abs(camera.fov - fovT) > 0.02) { camera.fov = damp(camera.fov, fovT, 2.5, dt); camera.updateProjectionMatrix() }

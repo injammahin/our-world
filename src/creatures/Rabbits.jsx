@@ -3,7 +3,8 @@ import { useFrame, useThree } from '@react-three/fiber'
 import * as THREE from 'three'
 import { heightAt, rng, PATH, distToPath } from '../world/terrain'
 import { live, useValley } from '../store'
-import { CHAT } from '../config'
+import { CHAT, HER } from '../config'
+import { useNet } from '../net/net'
 import { windUniforms } from '../shaders/wind'
 import { sfx } from '../audio/ambience'
 
@@ -259,10 +260,12 @@ function Visit() {
     const dt = Math.min(dtRaw, 0.05), t = live.time, S = useValley.getState()
     camera.getWorldDirection(tmp.f); tmp.f.y = 0; tmp.f.normalize()
     // the spot she'd see: on the open walkway a few steps ahead of her
-    const tx = camera.position.x + tmp.f.x * 2.6, tz = camera.position.z + tmp.f.z * 2.6
-    v.cx = camera.position.x; v.cz = camera.position.z
+    // in front of her (her character, in the game view)
+    const ox = live.me ? live.me.x : camera.position.x, oz = live.me ? live.me.z : camera.position.z
+    const tx = ox + tmp.f.x * 2.2, tz = oz + tmp.f.z * 2.2
+    v.cx = ox; v.cz = oz
     if (v.phase === 'idle') {
-      if (t < v.next || !S.started || S.focus) return
+      if (t < v.next || !S.started || !S.entered || S.focus) return
       let best = null, bd = 1e9
       for (const st of live.rabbits || []) if (st) { const d = Math.hypot(st.x - tx, st.z - tz); if (d < bd) { bd = d; best = st } }
       if (!best) return
@@ -276,7 +279,10 @@ function Visit() {
       if (v.st.state === 'talk') {
         v.phase = 'talk'; v.talking = true
         const mid = [...CHAT.middle].sort(() => Math.random() - 0.5).slice(0, 2)
-        S.set({ chat: { lines: [pick(CHAT.hello), ...mid, CHAT.ask], i: 0, key: Math.random() } })
+        // the personal chat is for her; friends get a warm welcome by name
+        const who = (useNet.getState().me?.name || '').trim()
+        const lines = !who || who.toLowerCase() === HER.toLowerCase() ? [pick(CHAT.hello), ...mid, CHAT.ask] : CHAT.guest(who)
+        S.set({ chat: { lines, i: 0, key: Math.random() } })
       } else if (t - v.started > 25) v.phase = 'leave'
     }
     if (v.phase === 'talk' && !useValley.getState().chat) v.phase = 'leave'

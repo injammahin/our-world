@@ -12,6 +12,7 @@ import CameraDirector from './camera/CameraDirector'
 import Planets from './night/Planets'
 import Peacocks from './creatures/Peacock'
 import Pets from './creatures/Pets'
+import Players from './net/Players'
 import { windUniforms } from './shaders/wind'
 import { live } from './store'
 import { REEL, reel, tod } from './night/tod'
@@ -124,6 +125,7 @@ export default function World({ quality = 'high' }) {
       {!REEL && <Cockatiels flyers={quality === 'low' ? 2 : 3} />}
       {!REEL && <Peacocks />}
       {!REEL && <Pets />}
+      {!REEL && <Players />}
       {REEL && <DayNightFlowers />}
       {REEL && <NightFlowers />}
       <Fireflies count={q.fireflies} />

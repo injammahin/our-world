@@ -27,5 +27,7 @@ export const CHAT = {
     { label: 'Missing him 🥺', answer: `Aww… he's missing you too. Big bunny hug 🤍` },
     { label: 'A bit tired', answer: 'Rest under the lilies for a bit. He wants you happy 🌙' },
   ],
+  // what the bunny tells friends visiting her garden
+  guest: (name) => [`Hi ${name}! 🐰`, `Welcome to ${HER}'s dream garden 🌸`, `${ME} grew every flower here just for her.`, `Have fun, and say hi to everyone! 👋`],
   bye: ['Okay, I have to hop now… see you soon! 🐾', 'Bye bye! Go smell the roses 🌹'],
 }

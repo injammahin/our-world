@@ -203,6 +203,13 @@ export const sfx = {
       noiseHit(s, 0.06, 0.05, 1500)
     }
   },
+  /** a soft footstep in grass (k: 0 walking .. 1 running) */
+  step(k = 0) {
+    if (!ready()) return
+    const t = ctx.currentTime
+    noiseHit(t, 0.07 + k * 0.03, 0.035 + k * 0.03, 900 + Math.random() * 500)
+    noiseHit(t + 0.012, 0.05, 0.02 + k * 0.02, 3200 + Math.random() * 800)
+  },
   /** her click on a photo: a warm music-box note */
   bell() { if (ready()) { const t = ctx.currentTime; tone('sine', 880, 880, t, 1.4, 0.05); tone('sine', 1320, 1320, t + 0.12, 1.2, 0.03) } },
 }

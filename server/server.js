@@ -1,0 +1,91 @@
+// The live garden: one small server that lets everyone in the garden see each other.
+//  - WebSocket at /live: join with a name + character, stream your position, send greetings
+//  - in production it also serves the built site from ../dist (one process, one port)
+//
+//   dev:   npm run dev            (vite on 5199 proxies /live to this server on 5200)
+//   live:  npm run build && npm run serve      (everything on PORT, default 8080)
+import http from 'node:http'
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { WebSocketServer } from 'ws'
+
+const DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../dist')
+const PORT = Number(process.env.PORT || (process.argv.includes('--dev') ? 5200 : 8080))
+const MAX_PLAYERS = 60
+const GREETS = 8 // number of greeting kinds the client offers (validated by index)
+const AVATARS = 24
+
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.woff': 'font/woff', '.ico': 'image/x-icon', '.pth': 'application/octet-stream' }
+const server = http.createServer((req, res) => {
+  // static files from dist/, never outside it
+  let p = decodeURIComponent((req.url || '/').split('?')[0])
+  if (p.endsWith('/')) p += 'index.html'
+  const file = path.resolve(DIR, '.' + p)
+  if (!file.startsWith(DIR)) { res.writeHead(403).end(); return }
+  fs.stat(file, (err, st) => {
+    const f = !err && st.isFile() ? file : path.join(DIR, 'index.html')
+    fs.readFile(f, (e, data) => {
+      if (e) { res.writeHead(404).end('Not built yet: run npm run build'); return }
+      res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream', 'Cache-Control': f.includes(`${path.sep}assets${path.sep}`) ? 'public, max-age=31536000, immutable' : 'no-cache' })
+      res.end(data)
+    })
+  })
+})
+
+const wss = new WebSocketServer({ server, path: '/live', maxPayload: 4096 })
+const players = new Map() // id -> { ws, name, avatar, s: [x, y, z, yaw, speed, wave] }
+let nextId = 1
+
+const clean = (s) => String(s ?? '').replace(/[\u0000-\u001f\u007f<>]/g, '').trim().slice(0, 18)
+const num = (v, lim = 1e6) => (Number.isFinite(v) ? Math.max(-lim, Math.min(lim, v)) : 0)
+const send = (ws, m) => ws.readyState === 1 && ws.send(JSON.stringify(m))
+const broadcast = (m, except) => { const s = JSON.stringify(m); for (const [id, p] of players) if (id !== except && p.ws.readyState === 1) p.ws.send(s) }
+const info = (id, p) => ({ id, name: p.name, avatar: p.avatar, s: p.s })
+
+wss.on('connection', (ws) => {
+  let id = 0, msgs = 0, window0 = Date.now()
+  ws.on('message', (raw) => {
+    // simple flood guard: at most 40 messages a second
+    const now = Date.now()
+    if (now - window0 > 1000) { window0 = now; msgs = 0 }
+    if (++msgs > 40) return
+    let m
+    try { m = JSON.parse(raw) } catch { return }
+    if (!m || typeof m !== 'object') return
+    if (m.t === 'hello' && !id) {
+      if (players.size >= MAX_PLAYERS) { send(ws, { t: 'full' }); ws.close(); return }
+      const name = clean(m.name) || 'Guest'
+      const avatar = Math.max(0, Math.min(AVATARS - 1, Math.floor(num(m.avatar)) || 0))
+      id = nextId++
+      const p = { ws, name, avatar, s: [0, 0, 0, 0, 0, 0] }
+      players.set(id, p)
+      send(ws, { t: 'welcome', id, players: [...players].filter(([k]) => k !== id).map(([k, v]) => info(k, v)) })
+      broadcast({ t: 'join', ...info(id, p) }, id)
+      console.log(`+ ${name} (${players.size} in the garden)`)
+    } else if (!id) return
+    else if (m.t === 's' && Array.isArray(m.s)) {
+      const s = m.s
+      players.get(id).s = [num(s[0]), num(s[1], 1e4), num(s[2]), num(s[3], 100), num(s[4], 50), s[5] ? 1 : 0]
+    } else if (m.t === 'greet') {
+      const g = Math.floor(num(m.g))
+      if (g >= 0 && g < GREETS) broadcast({ t: 'greet', id, g }, 0)
+    }
+  })
+  ws.on('close', () => {
+    if (!id) return
+    const p = players.get(id)
+    players.delete(id)
+    broadcast({ t: 'leave', id })
+    console.log(`- ${p?.name} (${players.size} in the garden)`)
+  })
+  ws.on('error', () => {})
+})
+
+// everyone's position, ten times a second
+setInterval(() => {
+  if (players.size < 2) return
+  broadcast({ t: 'tick', p: [...players].map(([id, p]) => [id, ...p.s]) })
+}, 100)
+
+server.listen(PORT, () => console.log(`Live garden on http://localhost:${PORT}  (websocket /live)`))

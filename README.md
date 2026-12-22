@@ -26,3 +26,19 @@ Everything personal is in **src/config.js**: names, the photo captions and where
 New photos also need new depth maps (`photoN_depth.png`, white = near) for the 3D effect. Without a matching map, set its `depth` in config.js to a plain grey image.
 
 If a laptop struggles, add `?q=low` to the address. Quality is otherwise picked automatically, and resolution adapts to keep it smooth.
+
+
+## Live garden (play together)
+
+Everyone who opens the garden writes a name, picks one of 24 characters and walks in together,
+with name tags, greetings (👋 button or keys 1–8), a mini-map (tap it to find a friend or jump to them).
+
+- **On this computer:** double-click `start.bat` (it starts the live server and the garden),
+  or run `npm run live` and `npm run dev` in two terminals. Open http://localhost:5199
+- **Phones on the same Wi-Fi:** open `http://<this-computer's-IP>:5199` (vite prints the Network address).
+- **Friends anywhere (internet):** host it: `npm run build` then `npm run serve`
+  (one Node process serves the site and the live server on `PORT`, default 8080) on any Node host
+  (Render, Railway, Fly.io, a VPS…), or share your local one through a tunnel such as cloudflared.
+
+Controls: joystick / WASD to walk (Shift or push the joystick to the edge to run), drag to look,
+pinch or scroll to move, two fingers or Q/E to float, the person icon switches first / third person.

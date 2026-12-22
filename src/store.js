@@ -9,7 +9,9 @@ export const useValley = create((set) => ({
   night: false,        // day / night toggle (explore mode)
   chat: null,          // { lines, i, replies } while the rabbit is talking
   moved: false,        // she has walked at least once (hides the controls hint)
-  rec: null,           // a finished screen recording { url, blob, name }
+  rec: null,
+  view: 'third',       // 'third' (see her character) or 'first' (through her eyes)
+  entered: false,      // she has chosen a name and a character           // a finished screen recording { url, blob, name }
   set: (p) => set(p),
 }))
 

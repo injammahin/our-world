@@ -6,10 +6,10 @@ const coarse = () => typeof window !== 'undefined' && (window.matchMedia?.('(poi
 /** game-style touch controls: a joystick to walk (push to the edge to run) and up / down buttons to float */
 export default function TouchControls() {
   const [show] = useState(coarse)
-  const started = useValley((s) => s.started), focus = useValley((s) => s.focus), rec = useValley((s) => s.rec), chat = useValley((s) => s.chat)
+  const started = useValley((s) => s.started), focus = useValley((s) => s.focus), rec = useValley((s) => s.rec), chat = useValley((s) => s.chat), entered = useValley((s) => s.entered)
   const base = useRef(), knob = useRef(), id = useRef(null)
   useEffect(() => () => { live.input.joy.x = live.input.joy.y = 0; live.input.lift = 0 }, [])
-  const hidden = !started || focus || rec || chat
+  const hidden = !started || !entered || focus || rec || chat
   // hidden mid-press: let go, so she doesn't keep walking
   useEffect(() => { if (hidden) { live.input.joy.x = live.input.joy.y = 0; live.input.lift = 0; if (knob.current) knob.current.style.transform = '' } }, [hidden])
   if (!show) return null

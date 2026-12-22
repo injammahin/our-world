@@ -51,6 +51,7 @@ export default function CameraDirector() {
     }
   }, [])
   s.yawT ||= s.yaw
+  live.teleport = (x, z, yaw) => { s.x = x; s.z = z; s.vx = s.vz = 0; s.dash = s.slide = 0; s.goto = null; if (yaw !== undefined) s.yaw = s.yawT = yaw; s.gyS = undefined }
   if (typeof window !== 'undefined') window.__cam = s // console: __cam.x = 500 to jump across the garden
   const tmp = useMemo(() => ({ a: new THREE.Vector3(), b: new THREE.Vector3(), ray: new THREE.Raycaster(), ndc: new THREE.Vector2(), q: new THREE.Vector3(), w: new THREE.Vector3() }), [])
   const fTween = useRef()
@@ -97,8 +98,8 @@ export default function CameraDirector() {
       e.preventDefault()
       if (!ready()) return
       leaveFocus(); touched()
-      if (e.ctrlKey) s.dash += clamp(-e.deltaY, -40, 40) * 0.05 // trackpad pinch
-      else s.dash += clamp(e.deltaY, -120, 120) * 0.012
+      const d = e.ctrlKey ? -e.deltaY : e.deltaY // trackpad pinch: spread = forward
+      if (Math.abs(d) > 0.5) { s.scrollDir = Math.sign(d); s.scrollT = live.time }
     }
     const pointerToRay = (x, y) => {
       const r = el.getBoundingClientRect()
@@ -147,7 +148,8 @@ export default function CameraDirector() {
       if (pt) { pt.x = e.clientX; pt.y = e.clientY }
       if (s.pts.size >= 2 && s.pinch && ready()) {
         const g = twoFinger(), k = 1 / Math.max(320, Math.min(window.innerWidth, window.innerHeight))
-        s.dash += (g.d - s.pinch.d) * k * 9          // spread: walk forward · squeeze: back
+        const dd = g.d - s.pinch.d                    // spread: walk forward · squeeze: back
+        if (Math.abs(dd) > 0.5) { s.scrollDir = Math.sign(dd); s.scrollT = live.time }
         s.hT = clamp(s.hT - (g.my - s.pinch.my) * k * 5, 0.45, 7) // both fingers up: rise
         s.slide += -(g.mx - s.pinch.mx) * k * 5       // both fingers sideways: slide
         s.pinch = g; leaveFocus(); touched()
@@ -273,6 +275,7 @@ export default function CameraDirector() {
     let fwd = 0, side = 0, turn = 0, lift = inp.lift
     if (ready) {
       fwd = inp.joy.y + (KEYS.KeyW || KEYS.ArrowUp ? 1 : 0) - (KEYS.KeyS || KEYS.ArrowDown ? 1 : 0)
+      if (t - (s.scrollT ?? -9) < 0.35) fwd += s.scrollDir // still scrolling / pinching
       side = inp.joy.x + (KEYS.KeyD ? 1 : 0) - (KEYS.KeyA ? 1 : 0)
       turn = (KEYS.ArrowLeft ? 1 : 0) - (KEYS.ArrowRight ? 1 : 0)
       lift += (KEYS.KeyE || KEYS.Space || KEYS.PageUp ? 1 : 0) - (KEYS.KeyQ || KEYS.PageDown ? 1 : 0)
@@ -286,8 +289,14 @@ export default function CameraDirector() {
     s.hT = clamp(s.hT + lift * 1.6 * dt, 0.45, 7)
     // the bunny is coming to talk: float back down to meet it
     if ((live.visit.phase === 'come' || live.visit.phase === 'talk') && !lift && s.hT > EYE + 0.5) s.hT = damp(s.hT, EYE, 1.2, dt)
-    const run = KEYS.ShiftLeft || KEYS.ShiftRight || Math.hypot(inp.joy.x, inp.joy.y) > 0.92
-    const sp = run ? RUN : WALK
+    // like a real game: start walking; keep going forward and it builds into a run over a few seconds
+    fwd = clamp(fwd, -1, 1); side = clamp(side, -1, 1)
+    const push = Math.min(1, Math.hypot(fwd, side))
+    if (fwd > 0.3) s.hold = (s.hold || 0) + dt * (KEYS.ShiftLeft || KEYS.ShiftRight ? 3 : 1) * (0.4 + 0.6 * push)
+    else s.hold = Math.max(0, (s.hold || 0) - dt * 4)
+    const runK = THREE.MathUtils.smoothstep(s.hold, 2.2, 5.5)
+    live.runK = runK
+    const sp = WALK + (RUN + 1 - WALK) * runK
     const fx = Math.sin(s.yaw), fz = Math.cos(s.yaw), rx = -fz, rz = fx
     let tvx = (fx * fwd + rx * side) * sp, tvz = (fz * fwd + rz * side) * sp
     if (s.goto) {
@@ -299,7 +308,7 @@ export default function CameraDirector() {
         let dy = Math.atan2(dx, dz) - s.yawT; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); s.yawT += dy * Math.min(1, dt * 2.5)
       }
     }
-    s.vx = damp(s.vx, tvx, 7, dt); s.vz = damp(s.vz, tvz, 7, dt)
+    s.vx = damp(s.vx, tvx, 3.2, dt); s.vz = damp(s.vz, tvz, 3.2, dt) // gentle acceleration and slowing
     // dashes from pinch / scroll glide in smoothly
     const dk = 1 - Math.exp(-dt * 5), d1 = s.dash * dk, s1 = s.slide * dk
     s.dash -= d1; s.slide -= s1
@@ -307,10 +316,16 @@ export default function CameraDirector() {
     s.z += s.vz * dt + fz * d1 + rz * s1
     const speed = Math.hypot(s.vx, s.vz) + Math.abs(d1 / Math.max(dt, 1e-3)) * 0.3
     s.phase += speed * dt * 4.2
+    // soft footsteps on the grass, one per stride
+    const step = Math.floor(s.phase / Math.PI)
+    if (step !== s.lastStep) { if (speed > 0.6 && s.h < EYE + 0.4) sfx.step?.(Math.min(1, speed / RUN)); s.lastStep = step }
+    // when running, the view widens a little (no shaking)
+    const fovT = 55 + 6 * THREE.MathUtils.smoothstep(speed, WALK, RUN + 1)
+    if (Math.abs(camera.fov - fovT) > 0.02) { camera.fov = damp(camera.fov, fovT, 2.5, dt); camera.updateProjectionMatrix() }
 
     // ---- look: while the rabbit talks, glance down at it; otherwise breathe a little when idle
     const idle = t - s.lastInput
-    if (live.visit.phase === 'talk' && !s.drag) { s.pitchT = damp(s.pitchT, -0.48, 2, dt); s.lifted = false }
+    if (live.visit.phase === 'talk' && !s.drag) { s.pitchT = damp(s.pitchT, st.view === 'third' ? -0.32 : -0.48, 2, dt); s.lifted = false }
     else if (!s.lifted && !s.drag && s.pts.size === 0) { s.pitchT = damp(s.pitchT, LOOK, 1.5, dt); if (Math.abs(s.pitchT - LOOK) < 0.01 || idle < 0.2) s.lifted = true }
     else if (!s.drag && idle > 8 && !s.goto) s.yawT += Math.sin(t * 0.05) * 0.02 * dt
     s.cxS = damp(s.cxS, s.cx, 2, dt)
@@ -321,17 +336,32 @@ export default function CameraDirector() {
     windUniforms.uPointerOn.value = damp(windUniforms.uPointerOn.value, t - s.pointerT < 1.5 ? 1 : 0, 3, dt)
 
     // ---- pose: eye just above the flower heads, with a soft walking bob
-    const walk = Math.min(1, speed / WALK) * (s.h < 2.4 ? 1 : 0.3)
+    // no head-bob: the view glides; the ground under her is followed smoothly too
     const gy = heightAt(s.x, s.z)
-    const ey = gy + s.h + Math.sin(t * 0.6) * 0.02 + Math.sin(s.phase * 2) * 0.03 * walk
+    s.gyS = s.gyS === undefined ? gy : damp(s.gyS, gy, 6, dt)
+    const ey = s.gyS + s.h
     const yaw = s.yaw + s.cxS * -0.12, pitch = s.pitch + s.cyS * 0.06
-    const cp = Math.cos(pitch)
-    const lx = s.x + Math.sin(yaw) * cp * 6 + Math.cos(s.phase) * 0.04 * walk, ly = ey + Math.sin(pitch) * 6 - 0.2 * cp, lz = s.z + Math.cos(yaw) * cp * 6
+    const cp = Math.cos(pitch), dx3 = Math.sin(yaw) * cp, dy3 = Math.sin(pitch), dz3 = Math.cos(yaw) * cp
+    const third = st.view === 'third'
+    const feet = s.gyS + (s.h - EYE)
+    // me, for the other players, the bunny and the map
+    live.me = live.me || {}
+    Object.assign(live.me, { x: s.x, z: s.z, feet, yaw: s.yaw, speed: Math.hypot(s.vx, s.vz) + Math.abs(d1 / Math.max(dt, 1e-3)) * 0.5 })
+    let px, py, pz, lx, ly, lz
+    if (third) {
+      // game camera: behind and a little above her character, looking past her head
+      const head = feet + 1.5, dist = 3.3
+      px = s.x - dx3 * dist; py = head + 0.5 - dy3 * dist; pz = s.z - dz3 * dist
+      lx = s.x + dx3 * 3; ly = head - 0.1 + dy3 * 3; lz = s.z + dz3 * 3
+    } else {
+      px = s.x; py = ey; pz = s.z
+      lx = s.x + dx3 * 6; ly = ey + dy3 * 6 - 0.2 * cp; lz = s.z + dz3 * 6
+    }
 
     // intro: a wide view across the garden gliding down into the flowers
     const e = s.intro
-    s.pos.set(THREE.MathUtils.lerp(s.x + 3, s.x, e), THREE.MathUtils.lerp(ey + 4.2, ey, e), THREE.MathUtils.lerp(s.z + 16, s.z, e))
-    s.look.set(THREE.MathUtils.lerp(s.x - 1, lx, e), THREE.MathUtils.lerp(ey - 1.2, ly, e), THREE.MathUtils.lerp(s.z - 14, lz, e))
+    s.pos.set(THREE.MathUtils.lerp(px + 3, px, e), THREE.MathUtils.lerp(py + 4.2, py, e), THREE.MathUtils.lerp(pz + 16, pz, e))
+    s.look.set(THREE.MathUtils.lerp(px - 1, lx, e), THREE.MathUtils.lerp(py - 1.2, ly, e), THREE.MathUtils.lerp(pz - 14, lz, e))
     if (s.f > 0) {
       s.pos.lerp(s.focusPos, s.f)
       s.look.lerp(s.focusLook, s.f)

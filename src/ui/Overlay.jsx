@@ -4,6 +4,7 @@ import { setSound, sfx } from '../audio/ambience'
 import { HER, ME, CHAT } from '../config'
 import { RecordButton, RecResult } from './Recorder'
 import TouchControls from './TouchControls'
+import Social, { Lobby, ViewToggle } from './Social'
 
 const TOUCH = typeof window !== 'undefined' && (window.matchMedia?.('(pointer: coarse)').matches || 'ontouchstart' in window)
 
@@ -78,7 +79,7 @@ function BunnyChat() {
 }
 
 export default function Overlay() {
-  const { started, scrolled, focus, sound, moved, chat, set } = useValley()
+  const { started, scrolled, focus, sound, moved, chat, entered, set } = useValley()
   const toggleSound = () => { setSound(!sound); set({ sound: !sound }) }
   // sounds start with her first click or key press (browsers only allow audio after a gesture)
   useEffect(() => {
@@ -95,15 +96,16 @@ export default function Overlay() {
         <span className="brand">{HER}'s Dream Garden<small>lilies, roses &amp; sunflowers that never wilt · from {ME}</small></span>
         <nav>
           <DayNightSwitch />
+          <ViewToggle />
           <RecordButton />
           <button className="pill" onClick={toggleSound} aria-pressed={sound} title="Nature sounds">
             {sound ? Icon.soundOn : Icon.soundOff}<span>{sound ? 'Sound on' : 'Sound off'}</span>
           </button>
-          <button className="pill icon" onClick={toggleFull} aria-label="Fullscreen" title="Fullscreen">{Icon.full}</button>
+          {!TOUCH && <button className="pill icon" onClick={toggleFull} aria-label="Fullscreen" title="Fullscreen">{Icon.full}</button>}
         </nav>
       </header>
 
-      <div className={`scroll-hint ${started && !moved && !focus && !chat ? 'on' : ''}`}>
+      <div className={`scroll-hint ${started && entered && !moved && !focus && !chat ? 'on' : ''}`}>
         <span className="track"><span className="dot" /></span>
         <span>{TOUCH ? 'Joystick to walk · drag to look · pinch to go forward / back' : 'WASD or scroll to walk · drag to look · Q / E to float'}</span>
         <span className="sub">{TOUCH ? 'two fingers up / down to float · double-tap to walk there · tap the birds & photos' : 'Shift to run · double-click to walk there · click the birds & photos'}</span>
@@ -123,6 +125,8 @@ export default function Overlay() {
       </div>
       <BunnyChat />
       <TouchControls />
+      <Social />
+      <Lobby />
       <RecResult />
     </div>
   )

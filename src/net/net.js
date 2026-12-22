@@ -33,11 +33,21 @@ const num = (v, lim = 1e6) => (Number.isFinite(v) ? Math.max(-lim, Math.min(lim,
 const cleanS = (s) => (Array.isArray(s) ? [num(s[0]), num(s[1], 1e4), num(s[2]), num(s[3], 100), num(s[4], 50), s[5] ? 1 : 0] : null)
 const cleanAvatar = (a) => Math.max(0, Math.min(23, Math.floor(num(a)) || 0))
 
+// every position update is kept with the time it arrived, so the others can be drawn gliding
+// smoothly between them (a little in the past) instead of jumping ten times a second
+function snap(o, s) {
+  const now = performance.now(), last = o.buf[o.buf.length - 1]
+  // after a pause (standing still sends nothing), start the move from where they stood just now
+  if (last && now - last.t > 250) o.buf.push({ t: now - 100, s: last.s })
+  o.buf.push({ t: now, s })
+  if (o.buf.length > 40) o.buf.splice(0, o.buf.length - 40)
+  o.s = s
+}
 function upsert(p) {
   let o = live.players.get(p.id)
-  if (!o) { o = { s: p.s || [0, 0, 0, 0, 0, 0], p: null, greet: null, greetT: 0 }; live.players.set(p.id, o) }
+  if (!o) { o = { s: p.s || [0, 0, 0, 0, 0, 0], buf: [], p: null, greet: null, greetT: 0 }; live.players.set(p.id, o) }
   o.name = p.name; o.avatar = p.avatar
-  if (p.s) o.s = p.s
+  if (p.s) snap(o, p.s)
   return o
 }
 const syncRoster = () => useNet.getState().set({ roster: [...live.players].map(([id, o]) => ({ id, name: o.name, avatar: o.avatar })) })
@@ -79,7 +89,7 @@ function open() {
     } else if (m.t === 'leave') {
       gone(m.id)
     } else if (m.t === 'tick') {
-      for (const [id, ...s] of m.p) { if (id === N.me?.id) continue; const o = live.players.get(id); if (o) o.s = s }
+      for (const [id, ...s] of m.p) { if (id === N.me?.id) continue; const o = live.players.get(id); if (o) snap(o, s) }
     } else if (m.t === 'greet') {
       if (m.id !== N.me?.id) gotGreet(m.id, m.g)
     }
@@ -130,7 +140,7 @@ async function fallback() {
   st.onMessage((d, { peerId }) => {
     if (!ok(peerId)) return
     const o = live.players.get(peerId), s = cleanS(d)
-    if (o && s) o.s = s
+    if (o && s) snap(o, s)
   })
   gr.onMessage((d, { peerId }) => { if (ok(peerId)) gotGreet(peerId, Math.floor(num(d))) })
   useNet.getState().set({ status: 'live', me: { id: 'me', ...hello } })

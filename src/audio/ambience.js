@@ -203,6 +203,19 @@ export const sfx = {
       noiseHit(s, 0.06, 0.05, 1500)
     }
   },
+  /** duck: a nasal "quack-quack" */
+  quack(pan = 0) {
+    if (!ready()) return
+    const t = ctx.currentTime + 0.02
+    for (let i = 0; i < 2; i++) voice('sawtooth', [[480, 0], [560, 0.04], [380, 0.16]], t + i * 0.24, 0.17, 0.06, pan, 1100, 6, 2300)
+  },
+  /** hen: a busy little "buk-buk-bugawk" */
+  cluck(pan = 0) {
+    if (!ready()) return
+    const t = ctx.currentTime + 0.02
+    for (let i = 0; i < 3; i++) voice('square', [[520, 0], [440, 0.06]], t + i * 0.13, 0.07, 0.035, pan, 1000, 4)
+    voice('sawtooth', [[600, 0], [900, 0.1], [700, 0.3]], t + 0.45, 0.32, 0.04, pan, 1300, 4)
+  },
   /** a soft footstep in grass (k: 0 walking .. 1 running) */
   step(k = 0) {
     if (!ready()) return

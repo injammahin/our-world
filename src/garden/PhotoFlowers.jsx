@@ -42,6 +42,7 @@ const PLANT_H = { poppy_peach: [0.75, 1.05], poppy_crimson: [0.44, 0.6], bud_pea
 
 const QUALITY = { low: { flowers: 9000, leaves: 5000 }, medium: { flowers: 16000, leaves: 9000 }, high: { flowers: 24000, leaves: 13000 } }
 
+const SUN_YAW = Math.atan2(SUN.x, SUN.z)
 const fogNear = FOG.near.toFixed(1), fogFar = FOG.far.toFixed(1)
 const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t) }
 
@@ -123,7 +124,10 @@ function plantGarden(q) {
     const flex = 0.16 * (H / 0.8)
     const w = (s.w >= s.h ? D : (D * s.w) / s.h), h = (s.w >= s.h ? (D * s.h) / s.w : D)
     const squash = type === 'cosmos' ? 0.78 + R() * 0.22 : type === 'sunflower' ? 0.85 + R() * 0.15 : 1 // faces seen a little from the side
-    card({ s, x, y, z, w, h: h * squash, head: true, H, lx, lz, flex, bright, roll: (R() - 0.5) * (type === 'cosmos' ? 0.6 : 0.25) })
+    // real flowers turn toward the sun and tip their faces up to the sky (sunflowers stand more upright)
+    const face = SUN_YAW + (R() - 0.5) * (type === 'sunflower' ? 1.2 : 3.2)
+    const tilt = type === 'sunflower' ? 0.1 + R() * 0.2 : type === 'lily' ? 0.25 + R() * 0.3 : 0.35 + R() * 0.4
+    card({ s, x, y, z, w, h: h * squash, head: true, H, lx, lz, flex, bright, roll: (R() - 0.5) * (type === 'cosmos' ? 0.6 : 0.25), face, tilt })
     stems.push({ x, y, z, H, lx, lz, flex, thick: type === 'cosmos' ? 0.0055 : type === 'sunflower' ? 0.014 : 0.0085, tint: 0.85 + R() * 0.25 })
     heads.push({ bx: x + lx, bz: z + lz, x: x + lx, y: y + H, z: z + lz, type, s: flex / 0.16 })
   }
@@ -149,8 +153,10 @@ const cardVert = /* glsl */ `
   attribute vec4 iSize;  // width, height (m), anchor u, anchor v
   attribute vec4 iStem;  // stem height (0 = stands on the ground), lean x, lean z, flex
   attribute vec4 iMisc;  // brightness, yaw jitter, roll, unused
+  attribute vec2 iFace;  // heads: the way the flower faces (yaw), how far it tips up to the sky
   uniform vec3 uSun;
   varying vec2 vUv; varying float vFog; varying float vShade; varying float vBack;
+  varying vec3 vN; varying vec3 vR; varying vec3 vU; varying vec2 vC; varying float vHead; varying vec3 vView;
   void main() {
     vec3 iPos = wrapPos(iPos0, ${TILE.flowers.toFixed(1)});
     vec2 c = uv;
@@ -160,6 +166,8 @@ const cardVert = /* glsl */ `
     vec3 fwd = vec3(sin(yaw), 0.0, cos(yaw));
     vec3 right = vec3(fwd.z, 0.0, -fwd.x);
     vec3 wp;
+    vC = c; vHead = 0.0;
+    vN = fwd; vR = right; vU = vec3(0.0, 1.0, 0.0);
     if (iStem.x <= 0.0) {
       // upright card on the ground; the top bends most
       float bow = c.x - 0.5;
@@ -174,7 +182,18 @@ const cardVert = /* glsl */ `
       vec3 tip = iPos + vec3(iStem.y, iStem.x, iStem.z) * wrapFade(iPos, ${TILE.flowers.toFixed(1)}) + vec3(off.x, -dot(off, off) * 0.6, off.y);
       float cr = cos(iMisc.z), sr = sin(iMisc.z);
       vec2 l = vec2(cr * local.x - sr * local.y, sr * local.x + cr * local.y);
-      wp = tip + right * l.x + vec3(0.0, l.y, 0.0) + fwd * 0.018;
+      // the head keeps its own direction: it turns only part of the way toward her, so walking
+      // past a flower shows it from the side, and it tips its face up toward the sky
+      vec3 toTip = cameraPosition - tip;
+      float camYaw = atan(toTip.x, toTip.z);
+      float d = camYaw - iFace.x; d = atan(sin(d), cos(d));
+      float hy = camYaw - clamp(d, -1.1, 1.1) * 0.6;
+      vec3 f2 = vec3(sin(hy), 0.0, cos(hy)), r2 = vec3(f2.z, 0.0, -f2.x);
+      float ct = cos(iFace.y), st = sin(iFace.y);
+      vec3 n2 = f2 * ct + vec3(0.0, st, 0.0), u2 = vec3(0.0, ct, 0.0) - f2 * st;
+      wp = tip + r2 * l.x + u2 * l.y + n2 * 0.018;
+      vN = n2; vR = r2 * cr + u2 * sr; vU = u2 * cr - r2 * sr;
+      vHead = 1.0;
       vShade = iMisc.x;
     }
     vec4 mv = viewMatrix * vec4(wp, 1.0);
@@ -182,18 +201,35 @@ const cardVert = /* glsl */ `
     vUv = iRect.xy + c * iRect.zw;
     vFog = smoothstep(${fogNear}, ${fogFar}, -mv.z);
     vBack = pow(max(dot(normalize(wp - cameraPosition), uSun), 0.0), 5.0);
+    vView = normalize(cameraPosition - wp);
   }
 `
 const cardFrag = /* glsl */ `
-  uniform sampler2D uMap; uniform vec3 uFog; uniform vec3 uLight; uniform vec3 uGlow;
+  uniform sampler2D uMap; uniform vec3 uFog; uniform vec3 uLight; uniform vec3 uGlow; uniform vec3 uSun; uniform vec2 uTexel;
   varying vec2 vUv; varying float vFog; varying float vShade; varying float vBack;
+  varying vec3 vN; varying vec3 vR; varying vec3 vU; varying vec2 vC; varying float vHead; varying vec3 vView;
+  const vec3 W = vec3(0.3, 0.59, 0.11);
   void main() {
-    vec4 t = texture2D(uMap, vUv);
+    vec4 t = texture2D(uMap, vUv, -0.7);   // a sharper mip: crisp petals at a distance too
     if (t.a < 0.5) discard;   // cut on the solid part of the edge: no bright fringe
     float a = clamp((t.a - 0.5) / max(fwidth(t.a), 1e-4) + 0.5, 0.0, 1.0);
     vec3 c = t.rgb * uLight * vShade;
     c *= mix(0.82, 1.0, smoothstep(0.5, 0.95, t.a)); // edges sit slightly in shadow, like a real petal rim
     c += t.rgb * uGlow * vBack * 0.35;  // a little light through the petals toward the sun
+    if (vHead > 0.5) {
+      // light the flower as a real 3D cup: petals curve up at the rim, and their veins and folds
+      // (read from the photo's own light and dark) catch the sun
+      float l0 = dot(t.rgb, W);
+      float lx = dot(texture2D(uMap, vUv + vec2(uTexel.x, 0.0), -0.7).rgb, W) - l0;
+      float ly = dot(texture2D(uMap, vUv + vec2(0.0, uTexel.y), -0.7).rgb, W) - l0;
+      vec2 q = vC - 0.5;
+      vec3 n = normalize(vN - (q.x * vR + q.y * vU) * 1.1 - (lx * vR + ly * vU) * 3.0);
+      float dif = max(dot(n, uSun), 0.0);
+      c *= 0.7 + 0.5 * dif;
+      float sheen = pow(max(dot(reflect(-uSun, n), vView), 0.0), 14.0);
+      c += uLight * sheen * 0.16 * (0.4 + l0);
+      c *= 1.0 - 0.22 * smoothstep(0.08, 0.0, length(q)) * (1.0 - l0); // a little depth in the heart of the flower
+    }
     gl_FragColor = vec4(mix(c, uFog, vFog), a);
   }
 `
@@ -239,7 +275,7 @@ function cardMesh(cards, tex, uniforms) {
   g.setAttribute('position', base.attributes.position)
   g.setAttribute('uv', base.attributes.uv)
   const n = cards.length
-  const pos = new Float32Array(n * 3), rect = new Float32Array(n * 4), size = new Float32Array(n * 4), stem = new Float32Array(n * 4), misc = new Float32Array(n * 4)
+  const pos = new Float32Array(n * 3), rect = new Float32Array(n * 4), size = new Float32Array(n * 4), stem = new Float32Array(n * 4), misc = new Float32Array(n * 4), face = new Float32Array(n * 2)
   cards.forEach((c, i) => {
     const s = c.s
     const h = c.h, w = c.w ?? (h * s.w) / s.h
@@ -248,16 +284,18 @@ function cardMesh(cards, tex, uniforms) {
     size.set([w, h, s.ax, s.ay], i * 4)
     stem.set(c.head ? [c.H, c.lx, c.lz, c.flex] : [0, 0, 0, 0.16 * (h / 0.8)], i * 4)
     misc.set([c.bright, c.head ? 0 : c.yaw, c.roll || 0, 0], i * 4)
+    face.set([c.face || 0, c.tilt || 0], i * 2)
   })
   g.setAttribute('iPos0', new THREE.InstancedBufferAttribute(pos, 3))
   g.setAttribute('iRect', new THREE.InstancedBufferAttribute(rect, 4))
   g.setAttribute('iSize', new THREE.InstancedBufferAttribute(size, 4))
   g.setAttribute('iStem', new THREE.InstancedBufferAttribute(stem, 4))
   g.setAttribute('iMisc', new THREE.InstancedBufferAttribute(misc, 4))
+  g.setAttribute('iFace', new THREE.InstancedBufferAttribute(face, 2))
   g.instanceCount = n
   const m = new THREE.ShaderMaterial({
     vertexShader: cardVert, fragmentShader: cardFrag, side: THREE.DoubleSide,
-    uniforms: { ...windUniforms, ...uniforms, uMap: { value: tex } },
+    uniforms: { ...windUniforms, ...uniforms, uMap: { value: tex }, uTexel: { value: new THREE.Vector2(1 / tex.image.width, 1 / tex.image.height) } },
   })
   m.alphaToCoverage = true
   const mesh = new THREE.Mesh(g, m)

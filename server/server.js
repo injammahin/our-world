@@ -8,6 +8,7 @@ import http from 'node:http'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import zlib from 'node:zlib'
 import { WebSocketServer } from 'ws'
 
 const DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../dist')
@@ -17,20 +18,44 @@ const GREETS = 8 // number of greeting kinds the client offers (validated by ind
 const AVATARS = 24
 
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.woff': 'font/woff', '.ico': 'image/x-icon', '.pth': 'application/octet-stream' }
+// files are read once, kept in memory and sent compressed (the main script shrinks from 1.3 MB to ~0.3 MB)
+const cache = new Map() // path -> { type, data, br, gz, etag, long }
+const TEXT = /\.(html|js|css|json|svg)$/
+function load(f) {
+  let c = cache.get(f)
+  if (c) return c
+  const data = fs.readFileSync(f), type = MIME[path.extname(f)] || 'application/octet-stream'
+  c = { type, data, etag: `"${data.length.toString(36)}-${fs.statSync(f).mtimeMs.toString(36)}"`, long: f.includes(`${path.sep}assets${path.sep}`) }
+  if (TEXT.test(f) && data.length > 1024) {
+    c.br = zlib.brotliCompressSync(data, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 9 } })
+    c.gz = zlib.gzipSync(data, { level: 9 })
+  }
+  cache.set(f, c)
+  return c
+}
 const server = http.createServer((req, res) => {
   // static files from dist/, never outside it
-  let p = decodeURIComponent((req.url || '/').split('?')[0])
+  let p
+  try { p = decodeURIComponent((req.url || '/').split('?')[0]) } catch { res.writeHead(400).end(); return }
   if (p.endsWith('/')) p += 'index.html'
   const file = path.resolve(DIR, '.' + p)
   if (!file.startsWith(DIR)) { res.writeHead(403).end(); return }
-  fs.stat(file, (err, st) => {
-    const f = !err && st.isFile() ? file : path.join(DIR, 'index.html')
-    fs.readFile(f, (e, data) => {
-      if (e) { res.writeHead(404).end('Not built yet: run npm run build'); return }
-      res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream', 'Cache-Control': f.includes(`${path.sep}assets${path.sep}`) ? 'public, max-age=31536000, immutable' : 'no-cache' })
-      res.end(data)
-    })
-  })
+  let f = file
+  try { if (!fs.statSync(f).isFile()) throw 0 } catch { f = path.join(DIR, 'index.html') }
+  let c
+  try { c = load(f) } catch { res.writeHead(404).end('Not built yet: run npm run build'); return }
+  const h = {
+    'Content-Type': c.type, ETag: c.etag, Vary: 'Accept-Encoding',
+    // hashed build files never change; pictures can be kept for a day; the page itself is always checked
+    'Cache-Control': c.long ? 'public, max-age=31536000, immutable' : f.endsWith('.html') ? 'no-cache' : 'public, max-age=86400',
+  }
+  if (req.headers['if-none-match'] === c.etag) { res.writeHead(304, h).end(); return }
+  const ae = String(req.headers['accept-encoding'] || '')
+  let body = c.data
+  if (c.br && /\bbr\b/.test(ae)) { body = c.br; h['Content-Encoding'] = 'br' } else if (c.gz && /gzip/.test(ae)) { body = c.gz; h['Content-Encoding'] = 'gzip' }
+  h['Content-Length'] = body.length
+  res.writeHead(200, h)
+  res.end(req.method === 'HEAD' ? undefined : body)
 })
 
 const wss = new WebSocketServer({ server, path: '/live', maxPayload: 4096 })

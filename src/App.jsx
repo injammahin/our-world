@@ -25,7 +25,7 @@ function pickQuality() {
   return 'medium'
 }
 const quality = pickQuality()
-const DPR_MAX = { low: 1, medium: 1.25, high: 1.5 }[quality] || 1.25
+const DPR_MAX = Math.min(Math.max(1, window.devicePixelRatio || 1), { low: 1.25, medium: 1.5, high: 2 }[quality] || 1.5)
 
 function Loader() {
   const { progress, active } = useProgress()
@@ -57,7 +57,7 @@ export default function App() {
         <PerformanceMonitor
           bounds={() => [50, 58]}
           flipflops={6}
-          onDecline={() => setDpr((d) => Math.max(0.6, +(d - 0.15).toFixed(2)))}
+          onDecline={() => setDpr((d) => Math.max(1, +(d - 0.1).toFixed(2)))}
           onIncline={() => setDpr((d) => Math.min(DPR_MAX, +(d + 0.1).toFixed(2)))}
         />
         <AdaptiveEvents />

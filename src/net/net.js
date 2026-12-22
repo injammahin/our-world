@@ -19,8 +19,19 @@ export const useNet = create((set) => ({
 live.players = new Map()
 live.myGreet = null // { text, t } — my own greeting bubble
 
-let ws = null, retry = 0, hello = null, sendTimer = null, lastSent = ''
-const wsUrl = () => `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/live`
+let ws = null, retry = 0, hello = null, sendTimer = null, lastSent = '', lastSentT = 0, everOpen = false
+let mode = 'ws' // 'ws' (our own live server) | 'p2p' (players connect straight to each other, e.g. on Vercel)
+let room = null, acts = null
+// the live server: the same site by default (npm run serve / Render), or set VITE_LIVE_URL
+// (e.g. wss://our-world.onrender.com/live) when the page itself is hosted somewhere static like Vercel
+const LIVE_URL = import.meta.env.VITE_LIVE_URL
+const wsUrl = () => LIVE_URL || `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/live`
+
+// everything that comes from other players is checked before use
+const clean = (s) => String(s ?? '').replace(/[\u0000-\u001f\u007f<>]/g, '').trim().slice(0, 18)
+const num = (v, lim = 1e6) => (Number.isFinite(v) ? Math.max(-lim, Math.min(lim, v)) : 0)
+const cleanS = (s) => (Array.isArray(s) ? [num(s[0]), num(s[1], 1e4), num(s[2]), num(s[3], 100), num(s[4], 50), s[5] ? 1 : 0] : null)
+const cleanAvatar = (a) => Math.max(0, Math.min(23, Math.floor(num(a)) || 0))
 
 function upsert(p) {
   let o = live.players.get(p.id)
@@ -35,11 +46,25 @@ function pushFeed(name, text) {
   useNet.getState().set({ feed: [...useNet.getState().feed, item].slice(-4) })
   setTimeout(() => useNet.getState().set({ feed: useNet.getState().feed.filter((x) => x !== item) }), 6000)
 }
+function gotGreet(id, g) {
+  const text = GREETS[g]
+  const o = live.players.get(id)
+  if (!text || !o) return
+  o.greet = text; o.greetT = live.time
+  pushFeed(o.name, text); sfx.pop()
+}
+function gone(id) {
+  const o = live.players.get(id)
+  if (!o) return
+  live.players.delete(id); syncRoster()
+  pushFeed(o.name, 'left the garden 👋')
+  if (useNet.getState().target === id) useNet.getState().set({ target: null })
+}
 
 function open() {
   useNet.getState().set({ status: 'connecting' })
-  try { ws = new WebSocket(wsUrl()) } catch { useNet.getState().set({ status: 'offline' }); return }
-  ws.onopen = () => { retry = 0; ws.send(JSON.stringify({ t: 'hello', ...hello })) }
+  try { ws = new WebSocket(wsUrl()) } catch { ws = null; return fallback() }
+  ws.onopen = () => { retry = 0; everOpen = true; ws.send(JSON.stringify({ t: 'hello', ...hello })) }
   ws.onmessage = (e) => {
     let m
     try { m = JSON.parse(e.data) } catch { return }
@@ -52,43 +77,79 @@ function open() {
     } else if (m.t === 'join') {
       upsert(m); syncRoster(); pushFeed(m.name, 'entered the garden 🌷'); sfx.pop()
     } else if (m.t === 'leave') {
-      const o = live.players.get(m.id)
-      live.players.delete(m.id); syncRoster()
-      if (o) pushFeed(o.name, 'left the garden 👋')
-      if (N.target === m.id) N.set({ target: null })
+      gone(m.id)
     } else if (m.t === 'tick') {
       for (const [id, ...s] of m.p) { if (id === N.me?.id) continue; const o = live.players.get(id); if (o) o.s = s }
     } else if (m.t === 'greet') {
-      const text = GREETS[m.g] || ''
-      if (m.id === N.me?.id) return
-      const o = live.players.get(m.id)
-      if (!o) return
-      o.greet = text; o.greetT = live.time
-      pushFeed(o.name, text); sfx.pop()
+      if (m.id !== N.me?.id) gotGreet(m.id, m.g)
     }
   }
   ws.onclose = () => {
     ws = null
-    useNet.getState().set({ status: 'offline' })
     live.players.clear(); syncRoster()
+    // no live server here at all (a static host like Vercel): connect to the others directly instead
+    if (!everOpen && !LIVE_URL) return fallback()
+    useNet.getState().set({ status: 'offline' })
     if (hello) setTimeout(open, Math.min(10000, 1000 * 2 ** retry++)) // keep trying, the garden works alone meanwhile
   }
   ws.onerror = () => {}
+}
+
+/** peer-to-peer: everyone on the page finds each other through public Nostr relays, then talks directly (WebRTC) */
+async function fallback() {
+  if (room) return
+  mode = 'p2p'
+  useNet.getState().set({ status: 'connecting' })
+  let joinRoom
+  try { ({ joinRoom } = await import('trystero')) } catch { useNet.getState().set({ status: 'offline' }); return }
+  // identity 'none': every tab is its own player, even in the same browser
+  room = joinRoom({ appId: 'nowrin-dream-garden/our-world', identity: 'none' }, 'garden')
+  const hi = room.makeAction('hi'), st = room.makeAction('st'), gr = room.makeAction('gr')
+  acts = { hi, st, gr }
+  const counts = new Map() // flood guard per peer
+  const ok = (id) => {
+    const now = Date.now(), c = counts.get(id) || { n: 0, t: now }
+    if (now - c.t > 1000) { c.n = 0; c.t = now }
+    counts.set(id, c)
+    return ++c.n <= 40
+  }
+  room.onPeerJoin(({ peerId }) => { hi.send(hello, { target: peerId }).catch(() => {}); lastSent = '' })
+  room.onPeerLeave(({ peerId }) => { counts.delete(peerId); gone(peerId) })
+  hi.onMessage((d, { peerId }) => {
+    if (!ok(peerId) || !d || typeof d !== 'object') return
+    const isNew = !live.players.has(peerId)
+    if (!isNew && live.players.size >= 60) return
+    upsert({ id: peerId, name: clean(d.name) || 'Guest', avatar: cleanAvatar(d.avatar) })
+    syncRoster()
+    if (isNew) { pushFeed(clean(d.name) || 'Guest', 'entered the garden 🌷'); sfx.pop() }
+  })
+  st.onMessage((d, { peerId }) => {
+    if (!ok(peerId)) return
+    const o = live.players.get(peerId), s = cleanS(d)
+    if (o && s) o.s = s
+  })
+  gr.onMessage((d, { peerId }) => { if (ok(peerId)) gotGreet(peerId, Math.floor(num(d))) })
+  useNet.getState().set({ status: 'live', me: { id: 'me', ...hello } })
+}
+
+function sendState(s) {
+  if (mode === 'ws') { if (ws && ws.readyState === 1) ws.send(JSON.stringify({ t: 's', s })); return }
+  if (acts && live.players.size) acts.st.send(s).catch(() => {})
 }
 
 /** enter the garden with a name and a character */
 export function join(name, avatar) {
   hello = { name, avatar }
   useNet.getState().set({ me: { id: 0, name, avatar } })
-  if (!ws) open()
+  if (!ws && !room) open()
   clearInterval(sendTimer)
-  // my position, ten times a second (only when it changed)
+  // my position, ten times a second (when it changed, and once a second anyway so newcomers see me)
   sendTimer = setInterval(() => {
     const me = live.me
-    if (!me || !ws || ws.readyState !== 1) return
+    if (!me) return
     const s = [+me.x.toFixed(2), +me.feet.toFixed(2), +me.z.toFixed(2), +me.yaw.toFixed(3), +me.speed.toFixed(2), live.myGreet && live.time - live.myGreet.t < 2.5 ? 1 : 0]
-    const k = s.join()
-    if (k !== lastSent) { lastSent = k; ws.send(JSON.stringify({ t: 's', s })) }
+    const k = s.join(), now = Date.now()
+    if (k !== lastSent || (mode === 'p2p' && now - lastSentT > 1000)) { lastSent = k; lastSentT = now; sendState(s) }
   }, 100)
 }
 
@@ -96,5 +157,6 @@ export function join(name, avatar) {
 export function greet(g) {
   live.myGreet = { text: GREETS[g], t: live.time }
   sfx.pop()
-  if (ws && ws.readyState === 1) ws.send(JSON.stringify({ t: 'greet', g }))
+  if (mode === 'ws') { if (ws && ws.readyState === 1) ws.send(JSON.stringify({ t: 'greet', g })) }
+  else if (acts) acts.gr.send(g).catch(() => {})
 }

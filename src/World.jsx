@@ -35,7 +35,7 @@ import { HER } from './config'
 const QUALITY = {
   low: { flowers: 0.4, grass: 45000, sprites: 110000, leaves: 60000, realGrass: 50000, fireflies: 600, pollen: 600, butterflies: 12, shadows: 512, dof: false, msaa: 0 },
   medium: { flowers: 0.65, grass: 80000, sprites: 200000, leaves: 120000, realGrass: 100000, fireflies: 1000, pollen: 1100, butterflies: 18, shadows: 1024, dof: false, msaa: 0 },
-  high: { flowers: 1, grass: 140000, sprites: 380000, leaves: 240000, realGrass: 200000, fireflies: 1400, pollen: 1600, butterflies: 24, shadows: 2048, dof: true, msaa: 2 },
+  high: { flowers: 1, grass: 140000, sprites: 380000, leaves: 240000, realGrass: 200000, fireflies: 1400, pollen: 1600, butterflies: 24, shadows: 2048, dof: false, msaa: 2 },
 }
 
 function Clock() {

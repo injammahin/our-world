@@ -191,7 +191,7 @@ function Feed() {
 
 function Online() {
   const status = useNet((s) => s.status), n = useNet((s) => s.roster.length)
-  return <div className={`online ${status}`}><i />{status === 'live' ? `${n + 1} in the garden` : status === 'connecting' ? 'connecting…' : 'offline · live server not running'}</div>
+  return <div className={`online ${status}`}><i />{status === 'live' ? `${n + 1} in the garden` : status === 'connecting' ? 'connecting…' : 'offline · reconnecting…'}</div>
 }
 
 export function ViewToggle() {

@@ -1,0 +1,139 @@
+import { useMemo, useRef } from 'react'
+import { useFrame } from '@react-three/fiber'
+import * as THREE from 'three'
+import { heightAt } from '../world/terrain'
+import { live } from '../store'
+import { SPOTS } from '../gallery/Gallery'
+import { sfx } from '../audio/ambience'
+
+// her cockatiels: soft grey body, white wing bar, lemon-yellow face and crest, orange cheek patches
+const mat = (c, r = 0.75, sheen = 0.1) => new THREE.MeshStandardMaterial({ color: c, roughness: r, emissive: c, emissiveIntensity: sheen })
+const M = {
+  body: mat('#b4b0ab'), dark: mat('#8f8a84'), face: mat('#f8de6e', 0.6, 0.18), cheek: mat('#f2873a', 0.5, 0.2),
+  white: mat('#f5f3ef', 0.7, 0.15), beak: mat('#d7c3b1', 0.4), eye: new THREE.MeshStandardMaterial({ color: '#140e0e', roughness: 0.15 }),
+  glint: new THREE.MeshBasicMaterial({ color: '#ffffff' }), feet: mat('#c9a59a'),
+}
+for (const m of [M.body, M.dark, M.white]) m.side = THREE.DoubleSide
+
+// shared geometry: built once, used by every bird
+const G = (() => {
+  // teardrop body (lathe), pointing +z
+  const prof = [[0, -0.11], [0.022, -0.095], [0.038, -0.06], [0.046, -0.015], [0.045, 0.02], [0.038, 0.05], [0.024, 0.075], [0, 0.088]].map(([r, y]) => new THREE.Vector2(r, y))
+  const body = new THREE.LatheGeometry(prof, 20); body.rotateX(Math.PI / 2)
+  // wing: a feathered blade, outward along +x, flat in xz
+  const w = new THREE.Shape()
+  w.moveTo(0, 0.03); w.bezierCurveTo(0.06, 0.05, 0.14, 0.04, 0.2, 0.0)
+  ;[[0.17, -0.02], [0.18, -0.03], [0.14, -0.035], [0.15, -0.045], [0.1, -0.045], [0.1, -0.055], [0.05, -0.05]].forEach(([x, y]) => w.lineTo(x, y))
+  w.bezierCurveTo(0.03, -0.045, 0.0, -0.03, 0, 0.03)
+  const wing = new THREE.ShapeGeometry(w, 6); wing.rotateX(Math.PI / 2)
+  const b = new THREE.Shape(); b.moveTo(0.02, 0.015); b.bezierCurveTo(0.06, 0.025, 0.1, 0.02, 0.12, 0.005); b.bezierCurveTo(0.09, -0.005, 0.05, -0.005, 0.02, 0.0)
+  const bar = new THREE.ShapeGeometry(b, 6); bar.rotateX(Math.PI / 2); bar.translate(0, 0.002, 0)
+  // long tapered tail, pointing -z
+  const t = new THREE.Shape(); t.moveTo(-0.022, 0); t.lineTo(-0.012, -0.19); t.quadraticCurveTo(0, -0.21, 0.012, -0.19); t.lineTo(0.022, 0)
+  const tail = new THREE.ShapeGeometry(t, 4); tail.rotateX(Math.PI / 2)
+  // the crest: three curved quills
+  const crest = [0, 1, 2].map((i) => {
+    const c = new THREE.CatmullRomCurve3([new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, 0.03 + i * 0.004, -0.004), new THREE.Vector3(0, 0.055 - i * 0.006, -0.02 - i * 0.006), new THREE.Vector3(0, 0.062 - i * 0.012, -0.04 - i * 0.01)])
+    return new THREE.TubeGeometry(c, 10, 0.0032 - i * 0.0006, 5)
+  })
+  return { body, wing, bar, tail, crest, sph: new THREE.SphereGeometry(1, 16, 12) }
+})()
+const S = ({ m, p, s }) => <mesh geometry={G.sph} material={m} position={p} scale={s} castShadow />
+
+function Bird({ wings, perched }) {
+  return (
+    <group>
+      <mesh geometry={G.body} material={M.body} castShadow />
+      <S m={M.white} p={[0, -0.016, 0.02]} s={[0.032, 0.028, 0.045]} />
+      <mesh geometry={G.tail} material={M.dark} position={[0, 0.004, -0.085]} rotation={[perched ? 0.55 : 0.05, 0, 0]} castShadow />
+      <group position={[0, 0.042, 0.072]} name="head">
+        <S m={M.body} p={[0, 0.004, -0.012]} s={[0.033, 0.032, 0.03]} />
+        <S m={M.face} p={[0, 0, 0.004]} s={[0.032, 0.031, 0.03]} />
+        <S m={M.cheek} p={[0.024, -0.008, 0.014]} s={[0.011, 0.012, 0.007]} />
+        <S m={M.cheek} p={[-0.024, -0.008, 0.014]} s={[0.011, 0.012, 0.007]} />
+        {[1, -1].map((s) => (
+          <group key={s} position={[s * 0.021, 0.008, 0.02]}>
+            <S m={M.eye} s={0.0065} />
+            <S m={M.glint} p={[s * 0.002, 0.003, 0.005]} s={0.0018} />
+          </group>
+        ))}
+        <mesh material={M.beak} position={[0, -0.008, 0.034]} rotation={[Math.PI / 2 + 0.5, 0, 0]}><coneGeometry args={[0.009, 0.02, 10]} /></mesh>
+        {G.crest.map((g, i) => <mesh key={i} geometry={g} material={M.face} position={[(i - 1) * 0.006, 0.022, 0.008]} />)}
+      </group>
+      {[1, -1].map((s) => (
+        <group key={s} ref={(o) => (wings.current[s > 0 ? 0 : 1] = o)} position={[s * 0.03, 0.02, 0.03]} scale={[s, 1, 1]}>
+          <mesh geometry={G.wing} material={M.body} castShadow />
+          <mesh geometry={G.bar} material={M.white} />
+        </group>
+      ))}
+      {perched && [1, -1].map((s) => <S key={s} m={M.feet} p={[s * 0.014, -0.05, 0.01]} s={[0.006, 0.012, 0.012]} />)}
+    </group>
+  )
+}
+
+const ZERO = new THREE.Vector3(), Z = new THREE.Vector3(0, 0, 1)
+function Flyer({ seed }) {
+  const root = useRef(), wings = useRef([])
+  const st = useMemo(() => ({ a: seed * 2.1, r: 4 + (seed % 3) * 1.7, h: 2.2 + (seed % 2) * 1.3, sp: 0.32 + seed * 0.05, c: new THREE.Vector3(), prev: new THREE.Vector3(), init: false }), [seed])
+  const tmp = useMemo(() => ({ f: new THREE.Vector3(), p: new THREE.Vector3(), s: new THREE.Vector3(), q: new THREE.Quaternion(), roll: new THREE.Quaternion(), m: new THREE.Matrix4(), up: new THREE.Vector3(0, 1, 0) }), [])
+  useFrame(({ camera }, dtRaw) => {
+    const dt = Math.min(dtRaw, 0.05), t = live.time, o = root.current
+    if (!o) return
+    camera.getWorldDirection(tmp.f); tmp.f.y = 0; tmp.f.normalize()
+    // they circle a point ahead of her, so they stay in view
+    tmp.p.copy(camera.position).addScaledVector(tmp.f, 7)
+    if (!st.init) { st.c.copy(tmp.p); st.init = true }
+    st.c.lerp(tmp.p, 1 - Math.exp(-dt * 0.5))
+    st.a += dt * st.sp
+    const a = st.a, r = st.r * (1 + 0.25 * Math.sin(a * 0.7 + seed))
+    const x = st.c.x + Math.cos(a) * r, z = st.c.z + Math.sin(a) * r * 0.6
+    const y = heightAt(x, z) + st.h + Math.sin(a * 2.3 + seed) * 0.6
+    st.prev.copy(o.position); o.position.set(x, y, z)
+    const v = tmp.p.copy(o.position).sub(st.prev)
+    if (v.lengthSq() > 1e-8) {
+      tmp.m.lookAt(v, ZERO, tmp.up)
+      tmp.q.setFromRotationMatrix(tmp.m).multiply(tmp.roll.setFromAxisAngle(Z, -Math.cos(a) * 0.35)) // bank into the turn
+      o.quaternion.slerp(tmp.q, 1 - Math.exp(-dt * 6))
+    }
+    // flap, then glide for a moment
+    const glide = Math.sin(t * 0.6 + seed * 1.7) > 0.55
+    const flap = glide ? 0.1 + Math.sin(t * 2) * 0.05 : Math.sin(t * 15 + seed) * 0.85
+    wings.current.forEach((w, i) => w && (w.rotation.z = i ? -flap : flap))  // the left wing is mirrored
+    // a happy whistle now and then, from where the bird is
+    if (Math.random() < dt * 0.06) {
+      const sp = tmp.s.copy(o.position).project(camera)
+      if (Math.abs(sp.x) < 1.3) sfx.cockatiel(Math.max(-1, Math.min(1, sp.x)))
+    }
+  })
+  return <group ref={root} scale={1.7}><Bird wings={wings} /></group>
+}
+
+function Percher({ spot, seed }) {
+  const root = useRef(), wings = useRef([])
+  const pos = useMemo(() => new THREE.Vector3(spot.x + spot.n.z * 0.3, spot.y + 0.62 + 1.45 + 0.13, spot.z - spot.n.x * 0.3), [spot])
+  useFrame(({ camera }, dt) => {
+    const t = live.time, o = root.current
+    if (!o) return
+    const head = o.getObjectByName('head')
+    // head bobs and tilts, and every so often a wing stretch
+    head.rotation.set(Math.sin(t * 3 + seed) * 0.12, Math.sin(t * 0.8 + seed) * 0.7, Math.sin(t * 1.3) * 0.25)
+    const stretch = Math.max(0, Math.sin(t * 0.35 + seed * 3) - 0.85) * 6
+    wings.current.forEach((w, i) => { const k = i ? -1 : 1; w && w.rotation.set(0.1, k * (1.45 - stretch * 0.9), k * stretch * 0.5) })
+    o.position.y = pos.y + Math.abs(Math.sin(t * 1.5 + seed)) * 0.004
+    if (Math.random() < Math.min(dt, 0.05) * 0.04 && camera.position.distanceTo(pos) < 12) sfx.cockatiel(0)
+  })
+  return (
+    <group ref={root} position={pos} rotation={[0, Math.atan2(spot.n.x, spot.n.z), 0]} scale={1.9}>
+      <group rotation={[-0.7, 0, 0]}><Bird wings={wings} perched /></group>
+    </group>
+  )
+}
+
+export default function Cockatiels({ flyers = 3 }) {
+  return (
+    <>
+      {Array.from({ length: flyers }, (_, i) => <Flyer key={i} seed={i + 1} />)}
+      {SPOTS.filter((_, i) => i % 2 === 0).map((s, i) => <Percher key={i} spot={s} seed={i + 4} />)}
+    </>
+  )
+}

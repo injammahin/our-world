@@ -58,12 +58,13 @@ const server = http.createServer((req, res) => {
   res.end(req.method === 'HEAD' ? undefined : body)
 })
 
-const wss = new WebSocketServer({ server, path: '/live', maxPayload: 4096 })
+const wss = new WebSocketServer({ server, path: '/live', maxPayload: 16384 })
 const players = new Map() // id -> { ws, name, avatar, s: [x, y, z, yaw, speed, wave] }
 let nextId = 1
 
 const clean = (s) => String(s ?? '').replace(/[\u0000-\u001f\u007f<>]/g, '').trim().slice(0, 18)
 const num = (v, lim = 1e6) => (Number.isFinite(v) ? Math.max(-lim, Math.min(lim, v)) : 0)
+const emote = (v) => Math.max(0, Math.min(31, Math.floor(num(v)) || 0)) // what the character is doing (wave, dance, punch…)
 const send = (ws, m) => ws.readyState === 1 && ws.send(JSON.stringify(m))
 const broadcast = (m, except) => { const s = JSON.stringify(m); for (const [id, p] of players) if (id !== except && p.ws.readyState === 1) p.ws.send(s) }
 const info = (id, p) => ({ id, name: p.name, avatar: p.avatar, s: p.s })
@@ -71,10 +72,10 @@ const info = (id, p) => ({ id, name: p.name, avatar: p.avatar, s: p.s })
 wss.on('connection', (ws) => {
   let id = 0, msgs = 0, window0 = Date.now()
   ws.on('message', (raw) => {
-    // simple flood guard: at most 40 messages a second
+    // simple flood guard: at most 60 messages a second
     const now = Date.now()
     if (now - window0 > 1000) { window0 = now; msgs = 0 }
-    if (++msgs > 40) return
+    if (++msgs > 60) return
     let m
     try { m = JSON.parse(raw) } catch { return }
     if (!m || typeof m !== 'object') return
@@ -85,13 +86,21 @@ wss.on('connection', (ws) => {
       id = nextId++
       const p = { ws, name, avatar, s: [0, 0, 0, 0, 0, 0] }
       players.set(id, p)
-      send(ws, { t: 'welcome', id, players: [...players].filter(([k]) => k !== id).map(([k, v]) => info(k, v)) })
+      send(ws, { t: 'welcome', id, now: Date.now(), players: [...players].filter(([k]) => k !== id).map(([k, v]) => info(k, v)) })
       broadcast({ t: 'join', ...info(id, p) }, id)
       console.log(`+ ${name} (${players.size} in the garden)`)
     } else if (!id) return
     else if (m.t === 's' && Array.isArray(m.s)) {
       const s = m.s
-      players.get(id).s = [num(s[0]), num(s[1], 1e4), num(s[2]), num(s[3], 100), num(s[4], 50), s[5] ? 1 : 0]
+      players.get(id).s = [num(s[0]), num(s[1], 1e4), num(s[2]), num(s[3], 100), num(s[4], 50), emote(s[5])]
+    } else if (m.t === 'to') {
+      // a private message to one player: voice call set-up, invitations, hits in a play-fight.
+      // The server only passes it on (it never reads voice or keeps anything).
+      const to = players.get(Math.floor(num(m.to)))
+      if (to && m.d && typeof m.d === 'object') send(to.ws, { t: 'to', from: id, d: m.d })
+    } else if (m.t === 'fx' && m.d && typeof m.d === 'object' && JSON.stringify(m.d).length < 300) {
+      // something happened to an animal (tapped, startled): everyone sees it
+      broadcast({ t: 'fx', from: id, d: m.d }, id)
     } else if (m.t === 'greet') {
       const g = Math.floor(num(m.g))
       if (g >= 0 && g < GREETS) broadcast({ t: 'greet', id, g }, 0)

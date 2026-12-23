@@ -52,6 +52,9 @@ export default function CameraDirector() {
   }, [])
   s.yawT ||= s.yaw
   live.teleport = (x, z, yaw) => { s.x = x; s.z = z; s.vx = s.vz = 0; s.dash = s.slide = 0; s.goto = null; if (yaw !== undefined) s.yaw = s.yawT = yaw; s.gyS = undefined }
+  // games with other players: a shove when punched, standing still (countdown, knocked out), turning to someone
+  live.knock = (dx, dz) => { s.vx += dx; s.vz += dz; s.goto = null }
+  live.face = (x, z) => { s.yaw = s.yawT = Math.atan2(x - s.x, z - s.z) }
   if (typeof window !== 'undefined') window.__cam = s // console: __cam.x = 500 to jump across the garden
   const tmp = useMemo(() => ({ a: new THREE.Vector3(), b: new THREE.Vector3(), ray: new THREE.Raycaster(), ndc: new THREE.Vector2(), q: new THREE.Vector3(), w: new THREE.Vector3() }), [])
   const fTween = useRef()
@@ -280,6 +283,7 @@ export default function CameraDirector() {
       turn = (KEYS.ArrowLeft ? 1 : 0) - (KEYS.ArrowRight ? 1 : 0)
       lift += (KEYS.KeyE || KEYS.Space || KEYS.PageUp ? 1 : 0) - (KEYS.KeyQ || KEYS.PageDown ? 1 : 0)
     }
+    if (t < (live.freezeUntil || 0)) { fwd = side = 0; s.goto = null } // a countdown, or knocked out
     if (fwd || side || turn || lift) {
       s.lastInput = t; s.goto = null
       if (st.focus) st.set({ focus: null })

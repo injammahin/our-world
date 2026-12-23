@@ -1,12 +1,15 @@
-import { useMemo, useRef } from 'react'
+import { useEffect, useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
 import * as THREE from 'three'
-import { heightAt } from '../world/terrain'
+import { heightAt, wrapNear } from '../world/terrain'
+import { now, hash, stroll, onAnimal, animalEvent } from '../world/shared'
 import { live } from '../store'
 import { sfx } from '../audio/ambience'
 
-// Peacocks wander through the garden pecking at seeds. Now and then — or when she taps one — a
-// peacock turns to her, raises its train into a shimmering fan of eye feathers and calls.
+// Peacocks wander through the garden pecking at seeds. Now and then — or when someone taps one — a
+// peacock turns to her, raises its train into a shimmering fan of eye feathers and calls. Every minute
+// or two one takes off and glides in a wide loop, wings beating, its long train streaming behind.
+// Everything follows the shared garden clock, so everyone sees the same peacock in the same place.
 
 /** one train feather: a golden-green shaft of barbs ending in the famous eye */
 function featherTexture() {
@@ -57,63 +60,118 @@ const FEATHERS = (() => {
   return out
 })()
 
+// a wing: barred coverts near the body, long chestnut flight feathers at the tip (seen when it flies)
+const WING = (() => {
+  const cov = new THREE.Shape(); cov.moveTo(0, -0.02); cov.quadraticCurveTo(0.2, -0.09, 0.34, -0.05); cov.lineTo(0.32, 0.1); cov.quadraticCurveTo(0.16, 0.13, 0, 0.07); cov.closePath()
+  const prim = []
+  for (let i = 0; i < 7; i++) {
+    const sh = new THREE.Shape(), a = -0.35 + i * 0.11, L = 0.26 + Math.sin(i / 6 * Math.PI) * 0.08
+    sh.moveTo(0, -0.018); sh.quadraticCurveTo(L * 0.6, -0.03, L, 0); sh.quadraticCurveTo(L * 0.6, 0.03, 0, 0.018); sh.closePath()
+    const g = new THREE.ShapeGeometry(sh, 6); g.rotateZ(a); g.translate(0.3, -0.02 + i * 0.012, 0)
+    prim.push(g)
+  }
+  const flat = (g) => { g.rotateX(-Math.PI / 2); return g } // lie in the horizontal plane: +x out to the tip, z along the body
+  return {
+    cov: flat(new THREE.ShapeGeometry(cov, 8)), prim: prim.map(flat),
+    covM: new THREE.MeshStandardMaterial({ color: '#c9b083', roughness: 0.75, side: THREE.DoubleSide }),
+    primM: new THREE.MeshStandardMaterial({ color: '#a4532a', roughness: 0.6, side: THREE.DoubleSide, emissive: '#3a1608', emissiveIntensity: 0.2 }),
+  }
+})()
+
+const PEA_TILE = 140
+// where each peacock lives in every 140 m stretch of the garden (the first one near where she comes in)
+const PEA_HOME = [[5, 22], [-38, -30], [44, -48], [-20, 55], [60, 30]]
+const FLIGHT = 11 // seconds in the air
+
 function Peacock({ seed }) {
-  const root = useRef(), body = useRef(), head = useRef(), fan = useRef([]), legs = useRef([])
-  const st = useMemo(() => ({ x: 0, z: 0, yaw: 0, gx: 0, gz: 0, init: false, show: 0, showT: 0, showUntil: 0, next: 25 + seed * 30, phase: 0, peck: 0, wait: 0 }), [seed])
+  const root = useRef(), body = useRef(), head = useRef(), fan = useRef([]), legs = useRef([]), wings = useRef([])
+  const key = 'pea' + seed
+  const st = useMemo(() => ({ x: 0, z: 0, yaw: 0, show: 0, fly: 0, phase: 0, base: {}, p0: {}, p1: {}, q: {}, lastCall: -99, lastFlight: -1 }), [seed])
+  const fanUntil = useRef(0)
+  useEffect(() => onAnimal((ev) => {
+    if (ev.a !== key || ev.kind !== 'fan') return
+    fanUntil.current = ev.T0 + 8
+    if (Math.hypot(st.x - (live.me?.x ?? 0), st.z - (live.me?.z ?? 0)) < 40) sfx.peacock(0)
+  }), [key])
   useMemo(() => {
-    live.birds[30 + seed] = { pos: new THREE.Vector3(), r: 0.55, tap: () => { st.showUntil = live.time + 8; sfx.peacock(0) } }
+    live.birds[30 + seed] = { pos: new THREE.Vector3(), r: 0.55, tap: () => animalEvent({ a: key, kind: 'fan' }) }
   }, [seed])
-  const tmp = useMemo(() => new THREE.Vector3(), [])
+  const tmp = useMemo(() => ({}), [])
   useFrame(({ camera }, dtRaw) => {
     const dt = Math.min(dtRaw, 0.05), t = live.time, o = root.current
     if (!o) return
+    const T = now()
     const cx = camera.position.x, cz = camera.position.z
-    camera.getWorldDirection(tmp)
-    // keep it somewhere near her in the endless garden
-    if (!st.init || Math.hypot(st.x - cx, st.z - cz) > 45) {
-      // first one shows up near her; the others (and any she leaves behind) turn up somewhere new around her
-      const first = !st.init && seed === 1
-      const a = first ? Math.atan2(tmp.x, tmp.z) + 0.5 : Math.random() * Math.PI * 2, d = first ? 9 : 12 + Math.random() * 24
-      st.x = cx + Math.sin(a) * d; st.z = cz + Math.cos(a) * d; st.gx = st.x; st.gz = st.z; st.init = true
-    }
-    const showing = t < st.showUntil
-    if (!showing && t > st.next && Math.hypot(st.x - cx, st.z - cz) < 16) { st.showUntil = t + 7; st.next = t + 50 + Math.random() * 40; sfx.peacock(0) }
-    st.show = THREE.MathUtils.damp(st.show, showing ? 1 : 0, showing ? 1.6 : 1.1, dt)
-    let speed = 0
-    if (showing) {
-      // turn to face her and show off
-      let d = Math.atan2(cx - st.x, cz - st.z) - st.yaw; d = Math.atan2(Math.sin(d), Math.cos(d)); st.yaw += d * Math.min(1, dt * 1.5)
+    const [h0x, h0z] = PEA_HOME[(seed - 1) % PEA_HOME.length]
+    const hx = wrapNear(h0x, cx, PEA_TILE), hz = wrapNear(h0z, cz, PEA_TILE)
+    const walk = (TT, out) => stroll(500 + seed, hx, hz, 6, 0.55, 11, TT, 0.35, out)
+    // now and then it takes off: a long low glide in a wide loop, the train streaming behind
+    const FP = 85 + seed * 23, fo = (T + hash(seed, 11) * FP) % FP
+    const flying = fo < FLIGHT
+    // showing off: on its own schedule, or when someone taps it
+    const showing = !flying && (T < fanUntil.current || (T + hash(seed, 12) * 70) % 70 < 7)
+    let x, z, y = 0, yaw, speed = 0, u = 0, peck = 0
+    if (flying) {
+      u = fo / FLIGHT
+      const n = Math.floor((T - fo) / FP)
+      const A = walk(T - fo, st.p0), B = walk(T - fo + FLIGHT, st.p1)
+      const ang = hash(seed, n, 13) * Math.PI * 2, R = 10 + hash(seed, 14) * 6, H = 4.5 + hash(seed, 15) * 2.5
+      const path = (uu, out) => {
+        const e = uu * uu * (3 - 2 * uu), lx = A.x + (B.x - A.x) * e, lz = A.z + (B.z - A.z) * e
+        // a loop out and back: it starts and ends on the ground where it walks
+        const a = uu * Math.PI * 2, ox = (1 - Math.cos(a)) * R, oz = Math.sin(a) * R * 0.8
+        out.x = lx + ox * Math.cos(ang) - oz * Math.sin(ang); out.z = lz + ox * Math.sin(ang) + oz * Math.cos(ang)
+        out.y = Math.pow(Math.sin(Math.PI * uu), 0.7) * H
+        return out
+      }
+      const p = path(u, tmp), q = path(Math.min(1, u + 0.01), st.q)
+      x = p.x; z = p.z; y = p.y
+      yaw = Math.hypot(q.x - x, q.z - z) > 1e-4 ? Math.atan2(q.x - x, q.z - z) : st.yaw
+      if (st.lastFlight !== n && u < 0.1) { st.lastFlight = n; if (Math.hypot(x - cx, z - cz) < 45) { sfx.flutter?.(1.6); sfx.peacock(0) } }
     } else {
-      const dx = st.gx - st.x, dz = st.gz - st.z, dist = Math.hypot(dx, dz)
-      if (dist < 0.2) {
-        st.wait -= dt
-        st.peck = Math.max(0, Math.sin(t * 5 + seed)) // pecking at seeds
-        if (st.wait < 0) {
-          const a = Math.random() * Math.PI * 2, r = 1.5 + Math.random() * 3
-          st.gx = st.x + Math.cos(a) * r; st.gz = st.z + Math.sin(a) * r; st.wait = 2 + Math.random() * 4
-        }
-      } else {
-        st.peck = 0
-        let d = Math.atan2(dx, dz) - st.yaw; d = Math.atan2(Math.sin(d), Math.cos(d)); st.yaw += d * Math.min(1, dt * 3)
-        if (Math.abs(d) < 0.6) { speed = 0.55; st.x += Math.sin(st.yaw) * speed * dt; st.z += Math.cos(st.yaw) * speed * dt }
+      const b = walk(T, st.base)
+      x = b.x; z = b.z; yaw = b.yaw; speed = b.moving ? 0.55 : 0
+      if (!b.moving) peck = Math.max(0, Math.sin(t * 5 + seed)) * (hash(seed, b.k, 6) < 0.6 ? 1 : 0)
+      if (showing) { // turn to face her and show off
+        yaw = Math.atan2(cx - x, cz - z); speed = 0; peck = 0
+        if (T - st.lastCall > 20 && Math.hypot(x - cx, z - cz) < 16) { st.lastCall = T; sfx.peacock(0) }
       }
     }
+    // smooth the turn so it never snaps
+    let dy = yaw - st.yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy))
+    st.yaw += dy * Math.min(1, dt * (flying ? 5 : showing ? 1.5 : 3))
+    st.x = x; st.z = z
+    st.show = THREE.MathUtils.damp(st.show, showing ? 1 : 0, showing ? 1.6 : 1.1, dt)
+    st.fly = THREE.MathUtils.damp(st.fly, flying ? 1 : 0, 3, dt)
     st.phase += speed * dt * 9
-    o.position.set(st.x, heightAt(st.x, st.z), st.z)
+    o.visible = Math.hypot(x - cx, z - cz) < 90
+    o.position.set(x, heightAt(x, z) + y, z)
     o.rotation.y = st.yaw
-    live.birds[30 + seed].pos.set(st.x, o.position.y + 0.6, st.z)
-    legs.current.forEach((l, i) => l && (l.rotation.x = Math.sin(st.phase + i * Math.PI) * 0.45 * Math.min(1, speed * 3)))
-    // head bobs forward with each step, dips to peck
+    live.birds[30 + seed].pos.set(x, o.position.y + 0.6, z)
+    const F = st.fly
+    // in flight: body level and stretched, legs tucked back, wings beating then gliding, banking into turns
+    if (body.current) body.current.rotation.z = flying ? THREE.MathUtils.clamp(-dy * 4, -0.5, 0.5) : 0
+    legs.current.forEach((l, i) => l && (l.rotation.x = THREE.MathUtils.lerp(Math.sin(st.phase + i * Math.PI) * 0.45 * Math.min(1, speed * 3), 1.3, F)))
+    const beat = u < 0.3 || u > 0.82 ? 1 : 0.25 + 0.2 * Math.max(0, Math.sin(t * 0.9))
+    const flap = Math.sin(t * (u < 0.3 ? 13 : 9)) * 0.75 * beat
+    wings.current.forEach((w, i) => {
+      if (!w) return
+      const sg = i ? -1 : 1
+      w.scale.set(THREE.MathUtils.lerp(0.25, 1.9, F), 1, THREE.MathUtils.lerp(0.25, 1.6, F)) // broad wings spread in flight
+      w.rotation.set(0, sg * THREE.MathUtils.lerp(1.2, 0.05, F), sg * (THREE.MathUtils.lerp(-0.9, 0.12, F) + flap * F))
+    })
+    // head bobs forward with each step, dips to peck; in flight the neck reaches forward
     const h = head.current
-    if (h) { h.position.z = 0.28 + Math.sin(st.phase * 2) * 0.03 * Math.min(1, speed * 3); h.rotation.x = st.peck * 1.1; h.position.y = 0.48 - st.peck * 0.12 }
-    // the train: lying back along the ground, or raised into a trembling fan
+    if (h) { h.position.z = 0.28 + Math.sin(st.phase * 2) * 0.03 * Math.min(1, speed * 3) + F * 0.08; h.rotation.x = peck * 1.1 * (1 - F); h.position.y = 0.48 - peck * 0.12 - F * 0.07 }
+    // the train: lying back along the ground, raised into a trembling fan, or streaming in the wind
     const k = st.show, s = k * k * (3 - 2 * k), shiver = showing ? Math.sin(t * 38) * 0.012 * s : 0
-    if (body.current) body.current.rotation.x = -0.12 * s
+    if (body.current) body.current.rotation.x = -0.12 * s + F * (u < 0.2 ? -0.25 : u > 0.85 ? -0.3 : 0.05)
     fan.current.forEach((f, i) => {
       if (!f) return
-      const F = FEATHERS[i]
-      f.rotation.x = -THREE.MathUtils.lerp(1.9 + F.dz * 2, 0.32 + F.dz * 3, s)
-      f.children[0].rotation.z = F.phi * THREE.MathUtils.lerp(0.12, 1, s) + shiver * Math.sin(i * 1.7)
+      const Fe = FEATHERS[i]
+      const ripple = Math.sin(t * 7 - i * 0.35) * 0.07 * F
+      f.rotation.x = -THREE.MathUtils.lerp(THREE.MathUtils.lerp(1.9 + Fe.dz * 2, 0.32 + Fe.dz * 3, s), 1.62 + Fe.dz, F) + ripple
+      f.children[0].rotation.z = Fe.phi * THREE.MathUtils.lerp(THREE.MathUtils.lerp(0.12, 1, s), 0.22, F) + shiver * Math.sin(i * 1.7)
     })
   })
   return (
@@ -122,6 +180,14 @@ function Peacock({ seed }) {
         <S m={SH.blue} p={[0, 0, 0.06]} s={[0.15, 0.17, 0.24]} />
         <S m={SH.wing} p={[0.1, 0.01, -0.05]} s={[0.06, 0.11, 0.2]} r={[0.15, 0, 0]} />
         <S m={SH.wing} p={[-0.1, 0.01, -0.05]} s={[0.06, 0.11, 0.2]} r={[0.15, 0, 0]} />
+        {[1, -1].map((sg, i) => (
+          <group key={i} ref={(g) => (wings.current[i] = g)} position={[sg * 0.11, 0.06, 0.02]}>
+            <group scale={[sg, 1, 1]}>
+              <mesh geometry={WING.cov} material={WING.covM} castShadow />
+              {WING.prim.map((g, j) => <mesh key={j} geometry={g} material={WING.primM} castShadow />)}
+            </group>
+          </group>
+        ))}
         <S m={SH.teal} p={[0, 0.06, -0.15]} s={[0.12, 0.1, 0.14]} />
         <mesh geometry={SH.neck} material={SH.blue} castShadow />
         <group ref={head} position={[0, 0.48, 0.28]}>
@@ -158,6 +224,6 @@ function Peacock({ seed }) {
   )
 }
 
-export default function Peacocks({ count = 3 }) {
+export default function Peacocks({ count = 5 }) {
   return Array.from({ length: count }, (_, i) => <Peacock key={i} seed={i + 1} />)
 }

@@ -42,3 +42,23 @@ with name tags, greetings (👋 button or keys 1–8), a mini-map (tap it to fin
 
 Controls: joystick / WASD to walk (Shift or push the joystick to the edge to run), drag to look,
 pinch or scroll to move, two fingers or Q/E to float, the person icon switches first / third person.
+
+### Practice friends (test on your own computer)
+
+```bash
+npm run build && npm run live   # the garden + live server on http://localhost:5200
+npm run bots                    # in a second terminal: 4 friends join (npm run bots -- 3 for three)
+```
+
+They walk around near you, say hi, accept your invitations and really play: they fight back,
+race, play tag and rock paper scissors, dance, hug and sit with you, and now and then they invite
+you. They can't talk; to try voice, open the garden in a second browser or on your phone.
+
+### Voice and games
+
+- **Voice** is on when you enter; everyone within 100 m hears you, louder when closer and from
+  the side you're on. Tap the mic to mute, ✕ to leave voice. Audio goes straight between players.
+- **Play** (🎮, or tap someone's name): be partners, play-fight (punch & kick), dance, high five,
+  hug, race, tag, rock paper scissors, sit together. Nothing starts until the other player says yes.
+- **Animals** follow one shared clock, so everyone sees the same peacock, bunny or bird in the
+  same place; a tap or a scare shows up for everyone.

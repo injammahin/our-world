@@ -203,6 +203,13 @@ export const sfx = {
       noiseHit(s, 0.06, 0.05, 1500)
     }
   },
+  /** a cartoon punch / kick landing: a thump and a slap */
+  hit(big = false) {
+    if (!ready()) return
+    const t = ctx.currentTime
+    tone('sine', big ? 150 : 210, 55, t, big ? 0.22 : 0.15, big ? 0.22 : 0.16)
+    noiseHit(t, big ? 0.12 : 0.08, big ? 0.16 : 0.11, big ? 900 : 1400)
+  },
   /** duck: a nasal "quack-quack" */
   quack(pan = 0) {
     if (!ready()) return

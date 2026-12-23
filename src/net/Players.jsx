@@ -3,9 +3,12 @@ import { useFrame } from '@react-three/fiber'
 import { Html } from '@react-three/drei'
 import * as THREE from 'three'
 import { live, useValley } from '../store'
+import { heightAt } from '../world/terrain'
 import { useNet } from './net'
 import { AVATARS } from './avatars'
 import { AnimeBody, animate } from './Anime'
+import { myEmote } from './net'
+import { usePlay, playTick } from './play'
 
 // Everyone in the garden as an anime-style 3D character, with their name floating above their head
 // and their greetings popping up in a bubble.
@@ -14,8 +17,8 @@ const DELAY = 160 // ms: others are drawn this far in the past, always between t
 const angle = (a) => Math.atan2(Math.sin(a), Math.cos(a))
 
 /** one character: walks, runs, waves, wears a name tag. `src()` gives { x, feet, z, yaw, wave } */
-export function Avatar({ a, index, src, name, me, greetOf }) {
-  const root = useRef(), parts = useRef({}), bubble = useRef()
+export function Avatar({ a, index, id, src, name, me, greetOf }) {
+  const root = useRef(), parts = useRef({}), bubble = useRef(), tag = useRef()
   const st = useMemo(() => ({ init: false, x: 0, z: 0, speed: 0, body: 0 }), [])
   useFrame((_, dtRaw) => {
     const dt = Math.min(Math.max(dtRaw, 1e-4), 0.05), t = live.time, o = root.current
@@ -32,12 +35,12 @@ export function Avatar({ a, index, src, name, me, greetOf }) {
     // the body faces where it walks; standing, it turns to where they look once the head can't turn further
     let want = st.body
     if (st.speed > 0.35 && v > 0.2) want = Math.atan2(vx, vz)
-    else if (Math.abs(angle(s.yaw - st.body)) > 0.9) want = s.yaw
+    else if (Math.abs(angle(s.yaw - st.body)) > 0.9 || (s.emote > 1 && st.speed < 0.35)) want = s.yaw // during an action, face where they face
     st.body += angle(want - st.body) * (1 - Math.exp(-dt * (st.speed > 0.35 ? 9 : 4)))
     st.look = THREE.MathUtils.clamp(angle(s.yaw - st.body), -0.8, 0.8)
     o.position.set(s.x, s.feet, s.z)
     o.rotation.y = st.body
-    animate(parts.current, st, st.speed, s.wave, t, dt)
+    animate(parts.current, st, st.speed, s.emote, t, dt)
     // greeting bubble
     const g = greetOf(), el = bubble.current
     if (el) {
@@ -45,14 +48,26 @@ export function Avatar({ a, index, src, name, me, greetOf }) {
       if (on && el.textContent !== g.text) el.textContent = g.text
       el.classList.toggle('on', !!on)
     }
+    // name tag: talking (voice), partner, "it" in a game of tag
+    const tg = tag.current
+    if (tg) {
+      const lv = live.voiceLevel?.get(me ? 'me' : id) || 0
+      tg.style.setProperty('--lv', lv.toFixed(2))
+      tg.classList.toggle('talk', lv > 0.06)
+      const P = usePlay.getState()
+      tg.classList.toggle('partner', !me && P.partner === id)
+      tg.classList.toggle('it', P.act?.kind === 'tag' && P.act.it === (me ? 'me' : id))
+    }
   })
   return (
     <group ref={root}>
       <AnimeBody a={a} index={index} parts={parts} />
       <Html position={[0, a.g === 'f' ? 1.85 : 1.95, 0]} center zIndexRange={[20, 0]} style={{ pointerEvents: 'none' }}>
-        <div className={`ptag ${me ? 'me' : ''}`}>
+        <div ref={tag} className={`ptag ${me ? 'me' : ''}`}>
           <span ref={bubble} className="pgreet" />
-          {!me && <b style={{ '--c': a.accent }}>{name}</b>}
+          <i className="pit">IT</i>
+          {me ? <em className="pmic" aria-hidden="true">🎙️</em>
+            : <b style={{ '--c': a.accent }} onClick={() => usePlay.getState().set({ sheet: id })} role="button" title={`Play with ${name}`}><em className="pmic" aria-hidden="true">🎙️</em><span className="pheart">💞 </span>{name}</b>}
         </div>
       </Html>
     </group>
@@ -61,7 +76,7 @@ export function Avatar({ a, index, src, name, me, greetOf }) {
 
 function Remote({ id }) {
   const o = live.players.get(id)
-  const out = useMemo(() => ({ x: 0, feet: 0, z: 0, yaw: 0, wave: 0 }), [])
+  const out = useMemo(() => ({ x: 0, feet: 0, z: 0, yaw: 0, emote: 0 }), [])
   const src = () => {
     const p = live.players.get(id)
     if (!p) return null
@@ -79,24 +94,50 @@ function Remote({ id }) {
     const u = jump ? 1 : k
     out.x = a[0] + (b[0] - a[0]) * u; out.feet = a[1] + (b[1] - a[1]) * u; out.z = a[2] + (b[2] - a[2]) * u
     out.yaw = a[3] + angle(b[3] - a[3]) * u
-    out.wave = b[5]
+    out.emote = b[5]
     p.p = out
     return out
   }
   const greetOf = () => { const p = live.players.get(id); return p?.greet ? { text: p.greet, t: p.greetT } : null }
   if (!o) return null
-  return <Avatar a={AVATARS[o.avatar] || AVATARS[0]} index={o.avatar} src={src} name={o.name} greetOf={greetOf} />
+  return <Avatar a={AVATARS[o.avatar] || AVATARS[0]} index={o.avatar} id={id} src={src} name={o.name} greetOf={greetOf} />
 }
 
 export default function Players() {
   const roster = useNet((s) => s.roster), me = useNet((s) => s.me)
   const view = useValley((s) => s.view)
-  const mine = () => live.me && { x: live.me.x, feet: live.me.feet, z: live.me.z, yaw: live.me.yaw, wave: live.myGreet && live.time - live.myGreet.t < 2.5 }
+  const mine = () => live.me && { x: live.me.x, feet: live.me.feet, z: live.me.z, yaw: live.me.yaw, emote: myEmote() }
   const myGreet = () => live.myGreet
   return (
     <>
       {me && view === 'third' && <Avatar a={AVATARS[me.avatar] || AVATARS[0]} index={me.avatar} src={mine} name={me.name} me greetOf={myGreet} />}
       {roster.map((p) => <Remote key={p.id} id={p.id} />)}
+      <Games />
     </>
+  )
+}
+
+/** the 3D side of the games: a glowing finish beacon in a race; checks for tags and finish lines */
+function Games() {
+  const act = usePlay((s) => s.act)
+  const beam = useRef()
+  useFrame(() => {
+    playTick()
+    if (beam.current) beam.current.material.opacity = 0.35 + Math.sin(live.time * 4) * 0.15
+  })
+  if (act?.kind !== 'race') return null
+  const g = act.goal
+  return (
+    <group position={[g.x, heightAt(g.x, g.z), g.z]}>
+      <mesh ref={beam} position={[0, 15, 0]}>
+        <cylinderGeometry args={[1.2, 1.2, 30, 24, 1, true]} />
+        <meshBasicMaterial color="#ffd36e" transparent opacity={0.4} depthWrite={false} side={THREE.DoubleSide} toneMapped={false} />
+      </mesh>
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.05, 0]}>
+        <ringGeometry args={[2, 2.5, 40]} />
+        <meshBasicMaterial color="#fff3b0" transparent opacity={0.85} toneMapped={false} />
+      </mesh>
+      <Html position={[0, 3.2, 0]} center zIndexRange={[20, 0]} style={{ pointerEvents: 'none' }}><div className="goal-tag">🏁 Finish</div></Html>
+    </group>
   )
 }

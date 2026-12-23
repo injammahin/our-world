@@ -253,8 +253,17 @@ const sstep = THREE.MathUtils.smoothstep, damp = THREE.MathUtils.damp
  * Pose the body for this frame.
  * st: persistent state; speed in m/s (what the body is really doing); wave 0..1; t time; dt step
  */
-export function animate(P, st, speed, wave, t, dt) {
+/** what a character can be doing besides walking (sent to everyone with the position) */
+export const EMOTE = { WAVE: 1, DANCE: 2, SIT: 3, HUG: 4, HIGH5: 5, PUNCH_L: 6, PUNCH_R: 7, KICK: 8, KO: 9, CHEER: 10, HIT: 11, SAD: 12 }
+const FAST = new Set([EMOTE.PUNCH_L, EMOTE.PUNCH_R, EMOTE.KICK, EMOTE.HIT])
+
+export function animate(P, st, speed, emote, t, dt) {
   if (!P.hips) return
+  const wave = emote === EMOTE.WAVE
+  // an emote starts its own little clock; the pose blends in and out
+  if (emote !== st.ecode) { st.ecode = emote; if (emote > 1) { st.et = t; st.elast = emote } }
+  st.ew = damp(st.ew || 0, emote > 1 ? 1 : 0, FAST.has(st.elast) ? 24 : 7, dt)
+  if (emote > 1 && emote !== EMOTE.DANCE && emote !== EMOTE.CHEER) speed = 0 // stand still for it
   const sprint = sstep(speed, 2.7, 5.6)
   st.sprint = damp(st.sprint || 0, sprint, 5, dt)
   st.amp = damp(st.amp || 0, sstep(speed, 0.05, 0.9), 8, dt)
@@ -311,4 +320,89 @@ export function animate(P, st, speed, wave, t, dt) {
   const flow = 0.18 * A + 0.35 * S
   if (P.tail) P.tail.rotation.set(flow + Math.sin(ph * 2) * 0.12 * A, 0, Math.sin(ph) * 0.15 * A)
   if (P.twinL) { P.twinL.rotation.set(flow * 0.8 + Math.sin(ph * 2) * 0.1 * A, 0, 0.1 + Math.sin(ph) * 0.12 * A); P.twinR.rotation.set(flow * 0.8 + Math.sin(ph * 2 + 1) * 0.1 * A, 0, -0.1 + Math.sin(ph) * 0.12 * A) }
+  if (st.ew > 0.002 && st.elast > 1) pose(P, st.elast, t - st.et, t, st.ew)
+}
+
+const ease = (x) => (x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x))
+/** blend a joint toward a target rotation */
+function R(o, x, y, z, w) { if (!o) return; o.rotation.x += (x - o.rotation.x) * w; o.rotation.y += (y - o.rotation.y) * w; o.rotation.z += (z - o.rotation.z) * w }
+function guard(P, w, k) {
+  // fists up in front of the face, knees soft: a playful boxing stance
+  const b = Math.sin(k * 9) * 0.04
+  R(P.armL, -0.95 + b, 0, 0.25, w); R(P.foreL, -1.95, 0, 0, w)
+  R(P.armR, -0.95 - b, 0, -0.25, w); R(P.foreR, -1.95, 0, 0, w)
+  R(P.thighL, -0.28, 0, 0, w); R(P.shinL, 0.3, 0, 0, w); R(P.thighR, 0.18, 0, 0, w); R(P.shinR, 0.3, 0, 0, w)
+  P.hips.position.y += (0.77 - P.hips.position.y) * w
+}
+/** the pose of an emote, k seconds after it started, blended in by w */
+function pose(P, code, k, t, w) {
+  const mouthOpen = (on) => { if (P.mouth && w > 0.5) { P.mouth.visible = !on; P.mouthO.visible = on } }
+  if (code === EMOTE.DANCE) {
+    const b = Math.abs(Math.sin(k * 6)), sw = Math.sin(k * 3)
+    P.hips.position.y += (0.76 + b * 0.05 - P.hips.position.y) * w
+    R(P.hips, 0, Math.sin(k * 1.5) * 0.35, sw * 0.14, w)
+    R(P.chest, 0.05, Math.sin(k * 1.5 + 0.6) * 0.25, -sw * 0.18, w)
+    R(P.armL, -0.3, 0, 2.3 + Math.sin(k * 6) * 0.45, w); R(P.foreL, -0.7, 0, 0, w)
+    R(P.armR, -0.3, 0, -(2.3 + Math.sin(k * 6 + Math.PI) * 0.45), w); R(P.foreR, -0.7, 0, 0, w)
+    const l = Math.max(0, Math.sin(k * 3)), r = Math.max(0, -Math.sin(k * 3))
+    R(P.thighL, -l * 0.6, 0, 0, w); R(P.shinL, l * 0.9, 0, 0, w); R(P.thighR, -r * 0.6, 0, 0, w); R(P.shinR, r * 0.9, 0, 0, w)
+    R(P.head, 0, 0, sw * 0.18, w)
+    mouthOpen(Math.sin(k * 2) > 0.3)
+  } else if (code === EMOTE.SIT) {
+    P.hips.position.y += (0.43 - P.hips.position.y) * w
+    R(P.hips, 0, 0, 0, w); R(P.chest, 0.06, 0, 0, w)
+    R(P.thighL, -1.5, 0, 0.06, w); R(P.thighR, -1.5, 0, -0.06, w); R(P.shinL, 1.5, 0, 0, w); R(P.shinR, 1.5, 0, 0, w)
+    R(P.footL, 0, 0, 0, w); R(P.footR, 0, 0, 0, w)
+    R(P.armL, -0.5, 0, 0.15, w); R(P.foreL, -0.5, 0, 0, w); R(P.armR, -0.5, 0, -0.15, w); R(P.foreR, -0.5, 0, 0, w)
+  } else if (code === EMOTE.HUG) {
+    const sq = 1 + Math.sin(k * 3) * 0.05
+    R(P.armL, -1.35, 0, -0.55 * sq, w); R(P.foreL, -0.9, 0, 0, w)
+    R(P.armR, -1.35, 0, 0.55 * sq, w); R(P.foreR, -0.9, 0, 0, w)
+    R(P.chest, 0.16, 0, 0, w); R(P.head, 0.1, 0, 0.22, w)
+    if (P.eyes && w > 0.5) P.eyes.scale.y = 0.15 // eyes closed, happy
+  } else if (code === EMOTE.HIGH5) {
+    const up = ease(k / 0.25), slap = Math.max(0, 1 - Math.abs(k - 0.35) / 0.12)
+    R(P.armR, -0.55 - slap * 0.3, 0, -2.7 * up, w); R(P.foreR, -0.1, 0, 0, w)
+    R(P.chest, 0, -0.25 * slap, 0, w)
+    P.hips.position.y += Math.sin(Math.min(1, k / 0.6) * Math.PI) * 0.07 * w
+    mouthOpen(true)
+  } else if (code === EMOTE.PUNCH_L || code === EMOTE.PUNCH_R) {
+    guard(P, w, k)
+    const ext = k < 0.06 ? 0 : k < 0.15 ? ease((k - 0.06) / 0.09) : Math.max(0, 1 - (k - 0.24) / 0.14)
+    const L = code === EMOTE.PUNCH_L, arm = L ? P.armL : P.armR, fore = L ? P.foreL : P.foreR, sg = L ? 1 : -1
+    R(arm, -0.95 - 0.62 * ext, 0, sg * 0.25 * (1 - ext), w); R(fore, -1.95 * (1 - ext) - 0.05, 0, 0, w)
+    R(P.chest, 0.08, -sg * 0.5 * ext, 0, w); R(P.hips, 0, -sg * 0.2 * ext, 0, w)
+    mouthOpen(ext > 0.5)
+  } else if (code === EMOTE.KICK) {
+    guard(P, w, k)
+    const ch = k < 0.14 ? ease(k / 0.14) : 1, ext = k < 0.14 ? 0 : k < 0.26 ? ease((k - 0.14) / 0.12) : Math.max(0, 1 - (k - 0.36) / 0.2)
+    const up = Math.min(ch, k < 0.36 ? 1 : Math.max(0, 1 - (k - 0.36) / 0.2))
+    R(P.thighR, -0.9 * up - 0.75 * ext, 0, 0, w); R(P.shinR, 1.5 * up * (1 - ext) + 0.05, 0, 0, w); R(P.footR, 0.45 * up, 0, 0, w)
+    R(P.thighL, -0.1, 0, 0, w); R(P.shinL, 0.15, 0, 0, w)
+    R(P.hips, -0.22 * up, 0.15 * up, 0, w); R(P.chest, -0.15 * up, 0, 0, w)
+    mouthOpen(ext > 0.5)
+  } else if (code === EMOTE.KO) {
+    const f = ease(k / 0.5)
+    P.hips.position.y += (0.8 - 0.62 * f - P.hips.position.y) * w
+    R(P.hips, -1.45 * f, 0, 0, w); R(P.chest, 0, 0, 0, w); R(P.head, -0.2, 0.5, 0, w)
+    R(P.armL, 0, 0, 1.3, w); R(P.foreL, -0.3, 0, 0, w); R(P.armR, 0, 0, -1.3, w); R(P.foreR, -0.3, 0, 0, w)
+    R(P.thighL, -0.1, 0, 0.15, w); R(P.thighR, 0.05, 0, -0.15, w); R(P.shinL, 0.2, 0, 0, w); R(P.shinR, 0.1, 0, 0, w)
+    if (P.eyes && w > 0.5) P.eyes.scale.y = 0.08
+  } else if (code === EMOTE.CHEER) {
+    const j = Math.abs(Math.sin(k * 7))
+    P.hips.position.y += j * 0.09 * w
+    R(P.armL, -0.2, 0, 2.7 + Math.sin(k * 14) * 0.2, w); R(P.foreL, -0.3, 0, 0, w)
+    R(P.armR, -0.2, 0, -2.7 - Math.sin(k * 14) * 0.2, w); R(P.foreR, -0.3, 0, 0, w)
+    R(P.head, -0.2, 0, 0, w)
+    mouthOpen(true)
+  } else if (code === EMOTE.HIT) {
+    const r = Math.max(0, 1 - k / 0.4)
+    R(P.chest, -0.4 * r, 0, 0.1 * r, w); R(P.head, -0.35 * r, 0, 0, w)
+    R(P.armL, -0.3, 0, 0.6 * r, w); R(P.armR, -0.3, 0, -0.6 * r, w)
+    if (P.eyes && w > 0.5) P.eyes.scale.y = 0.2
+    mouthOpen(true)
+  } else if (code === EMOTE.SAD) {
+    R(P.head, 0.45, 0, 0, w); R(P.chest, 0.25, 0, 0, w)
+    R(P.armL, 0.05, 0, 0.05, w); R(P.foreL, -0.1, 0, 0, w); R(P.armR, 0.05, 0, -0.05, w); R(P.foreR, -0.1, 0, 0, w)
+  }
 }

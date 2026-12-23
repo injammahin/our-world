@@ -1,7 +1,8 @@
-import { useMemo, useRef } from 'react'
+import { useEffect, useMemo, useRef } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
 import * as THREE from 'three'
-import { heightAt, rng, PATH, distToPath } from '../world/terrain'
+import { heightAt, rng, PATH, distToPath, wrapNear } from '../world/terrain'
+import { now, hash, stroll, onAnimal, animalEvent } from '../world/shared'
 import { live, useValley } from '../store'
 import { CHAT, HER } from '../config'
 import { useNet } from '../net/net'
@@ -33,9 +34,16 @@ function Rabbit({ seed, t0 }) {
       from: new THREE.Vector2(x, z), to: new THREE.Vector2(x, z), goal: new THREE.Vector2(x, z),
       headYaw: 0, headYawT: 0, headPitch: 0, headPitchT: 0, earL: 0, earR: 0, earT: 0, sniff: 0, home: new THREE.Vector2(x, z),
       hopLen: 0.55 + R() * 0.3, pace: 0.42 + R() * 0.12, scale: 1.15 + R() * 0.3, t0,
+      home0: { x, z }, sched: {}, mode: 'sched', remote: null,
     }
   }, [seed, t0, R])
-  useMemo(() => { (live.rabbits ||= [])[seed] = st }, [st, seed])
+  useMemo(() => { (live.rabbits ||= [])[seed] = st; st.key = 'rab' + seed }, [st, seed])
+  // a bunny visiting someone else: everyone sees it hop over to them
+  useEffect(() => onAnimal((ev) => {
+    if (ev.a !== st.key || !ev.who) return
+    if (ev.kind === 'visit') st.remote = ev.who
+    else if (ev.kind === 'free' && st.remote === ev.who) st.remote = null
+  }), [st])
 
   const pickGoal = () => {
     // sometimes slip behind a dense clump of tall flowers (away from the viewer) to hide
@@ -70,12 +78,24 @@ function Rabbit({ seed, t0 }) {
     st.timer -= dt
     // the garden never ends: a bunny left far behind pops up again somewhere ahead of her
     const cx = camera.position.x, cz = camera.position.z
-    if (!st.visiting && Math.hypot(st.x - cx, st.z - cz) > 42) {
-      camera.getWorldDirection(o.root.position) // (scratch vector)
-      const f = o.root.position, a = R() < 0.5 ? Math.atan2(f.x, f.z) + (R() - 0.5) * 2.4 : R() * Math.PI * 2, d = 12 + R() * 26
-      st.x = cx + Math.sin(a) * d; st.z = cz + Math.cos(a) * d
-      st.home.set(st.x, st.z); st.goal.set(st.x, st.z); st.state = 'sit'; st.timer = 1 + R() * 3
+    // where this bunny is meant to be right now (the same for everyone): hopping around its home
+    const T = now()
+    const b = stroll(700 + seed, wrapNear(st.home0.x, cx, 140), wrapNear(st.home0.z, cz, 140), 3.5, st.hopLen / st.pace * 0.7, 6.5, T, 0.45, st.sched)
+    const rp = st.remote && live.players.get(st.remote)
+    if (st.remote && !rp) st.remote = null
+    if (st.visiting || rp) st.mode = 'goal'
+    if (rp) { // hop over to whoever it's visiting and sit in front of them
+      const q = rp.p || { x: rp.s[0], z: rp.s[2], yaw: rp.s[3] }
+      st.goal.set(q.x + Math.sin(q.yaw) * 1.4, q.z + Math.cos(q.yaw) * 1.4); st.faceX = q.x; st.faceZ = q.z
+      if (st.state === 'sit' || st.state === 'look' || st.state === 'sniff' || st.state === 'hide') st.state = 'turn'
+    } else if (st.mode === 'goal' && !st.visiting) {
+      // visit over: hop back to where it's meant to be, then follow the shared plan again
+      st.goal.set(b.x, b.z)
+      if (st.state === 'talk') st.state = 'turn'
+      if (Math.hypot(b.x - st.x, b.z - st.z) < 0.45 && st.state !== 'hop') st.mode = 'sched'
+      else if (st.state === 'sit' || st.state === 'look' || st.state === 'sniff') st.state = 'turn'
     }
+    if (Math.hypot(st.x - cx, st.z - cz) > 120) { st.mode = 'sched' } // far behind: just be where the plan says
     if (st.visiting) {
       // hop over to her and stop in front of her
       st.hiding = false
@@ -87,7 +107,26 @@ function Rabbit({ seed, t0 }) {
     }
     let bodyPitch = 0, lift = 0, legF = 0, legB = 0, breathe = Math.sin(t * 2.4 + seed) * 0.015
 
-    if (st.state === 'sit' || st.state === 'look' || st.state === 'sniff' || st.state === 'hide') {
+    if (st.mode === 'sched') {
+      // follow the shared plan: hop along while it moves, otherwise sit, look around or sniff
+      st.x = b.x; st.z = b.z
+      let d = b.yaw - st.yaw; d = Math.atan2(Math.sin(d), Math.cos(d)); st.yaw += d * Math.min(1, dt * 6)
+      if (b.moving) {
+        const k = (b.walked % st.hopLen) / st.hopLen
+        lift = Math.sin(Math.PI * k) * 0.22
+        bodyPitch = Math.sin(Math.PI * 2 * k) * 0.28
+        legB = Math.sin(Math.PI * k) * 1.1; legF = -Math.sin(Math.PI * k) * 0.7
+        st.earT = -0.35 * Math.sin(Math.PI * k); st.state = 'hop'; st.headPitchT = 0; st.sniff = 0
+      } else {
+        const r = hash(seed, b.k, 4)
+        st.state = r < 0.35 ? 'look' : r < 0.6 ? 'sniff' : 'sit'
+        st.headYawT = st.state === 'look' ? (hash(seed, b.k, 5) - 0.5) * 1.6 * Math.sin(Math.min(1, b.tin / 3) * Math.PI) : st.headYawT * 0.98
+        st.headPitchT = st.state === 'sniff' ? 0.55 : 0
+        st.sniff = st.state === 'sniff' ? Math.sin(t * 28) * 0.012 : 0
+        if (Math.sin(t * 0.9 + seed * 3) > 0.97) st.earT = Math.sin(t * 2 + seed) * 0.45
+        st.earT *= 0.995
+      }
+    } else if (st.state === 'sit' || st.state === 'look' || st.state === 'sniff' || st.state === 'hide') {
       if (st.timer < 0) {
         const roll = R()
         if (st.state === 'hide' || roll < 0.35) {
@@ -139,7 +178,7 @@ function Rabbit({ seed, t0 }) {
       st.earT = -0.35 * Math.sin(Math.PI * k)
       if (k >= 1) {
         const left = Math.hypot(st.goal.x - st.x, st.goal.y - st.z)
-        if (st.visiting && left < 0.4) {
+        if ((st.visiting || st.remote) && left < 0.4) {
           st.state = 'talk'
         } else if (left < 0.25) {
           st.state = st.hiding ? 'hide' : 'sit'
@@ -155,13 +194,14 @@ function Rabbit({ seed, t0 }) {
       if (st.timer < 0) st.state = 'turn'
     } else if (st.state === 'talk') {
       // face her, look up, ears perked; a happy little bounce while talking
-      const want = Math.atan2(live.visit.cx - st.x, live.visit.cz - st.z)
+      const fx = st.visiting ? live.visit.cx : st.faceX ?? st.x, fz = st.visiting ? live.visit.cz : st.faceZ ?? st.z
+      const want = Math.atan2(fx - st.x, fz - st.z)
       let d = want - st.yaw; d = Math.atan2(Math.sin(d), Math.cos(d))
       st.yaw += d * Math.min(1, dt * 4)
       st.headPitchT = 0.12; st.headYawT = Math.sin(t * 1.3) * 0.15
       st.earT = Math.sin(t * 5) * 0.12
-      lift = Math.max(0, Math.sin(t * 7)) * 0.012 * (live.visit.talking ? 1 : 0)
-      if (!st.visiting) st.state = 'turn'
+      lift = Math.max(0, Math.sin(t * 7)) * 0.012 * (live.visit.talking || st.remote ? 1 : 0)
+      if (!st.visiting && !st.remote) st.state = 'turn'
       // she turned or walked away: hop back round in front of her
       else if (Math.hypot(st.goal.x - st.x, st.goal.y - st.z) > 1.5) st.state = 'turn'
     }
@@ -267,12 +307,13 @@ function Visit() {
     if (v.phase === 'idle') {
       if (t < v.next || !S.started || !S.entered || S.focus) return
       let best = null, bd = 1e9
-      for (const st of live.rabbits || []) if (st) { const d = Math.hypot(st.x - tx, st.z - tz); if (d < bd) { bd = d; best = st } }
+      for (const st of live.rabbits || []) if (st && !st.remote) { const d = Math.hypot(st.x - tx, st.z - tz); if (d < bd) { bd = d; best = st } }
       if (!best) return
       if (bd > 9) { // too far: bring one in from just out of view, behind the flowers at the side
         best.x = tx - tmp.f.z * 5 + tmp.f.x * 2; best.z = tz + tmp.f.x * 5 + tmp.f.z * 2; best.state = 'turn'
       }
-      best.visiting = true; v.st = best; v.phase = 'come'; v.started = t
+      best.visiting = true; best.mode = 'goal'; v.st = best; v.phase = 'come'; v.started = t
+      animalEvent({ a: best.key, kind: 'visit', x: tx, z: tz })
     }
     if (v.phase === 'come' || v.phase === 'talk') { v.x = tx; v.z = tz }
     if (v.phase === 'come') {
@@ -286,7 +327,8 @@ function Visit() {
       } else if (t - v.started > 25) v.phase = 'leave'
     }
     if (v.phase === 'talk' && !useValley.getState().chat) v.phase = 'leave'
-    if (v.phase === 'leave' && !v.st.visiting) { v.phase = 'idle'; v.talking = false; v.next = t + 100 + Math.random() * 60; v.st = null }
+    if (v.phase === 'leave' && v.st && !v.st.freed) { v.st.freed = true; animalEvent({ a: v.st.key, kind: 'free' }) }
+    if (v.phase === 'leave' && !v.st.visiting) { v.st.freed = false; v.phase = 'idle'; v.talking = false; v.next = t + 100 + Math.random() * 60; v.st = null }
     // the flowers lean aside around the visiting bunny, so she can see it
     const near = v.st && (v.phase === 'come' || v.phase === 'talk') && Math.hypot(v.st.x - v.cx, v.st.z - v.cz) < 5
     const cu = windUniforms.uClear.value

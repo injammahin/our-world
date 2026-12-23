@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import { live } from '../store'
 import { sfx } from '../audio/ambience'
+import { clock, setSender, gotAnimalEvent } from '../world/shared'
 
 // the greetings everyone can send (the server only relays their index)
 export const GREETS = ['👋 Hi!', 'Hello! 😊', "Let's go! 🏃", "Let's play! 🎈", 'Come here! 💫', 'Follow me! 🌸', 'Wow! ✨', 'Love this ❤️']
@@ -22,6 +23,17 @@ live.myGreet = null // { text, t } — my own greeting bubble
 let ws = null, retry = 0, hello = null, sendTimer = null, lastSent = '', lastSentT = 0, everOpen = false
 let mode = 'ws' // 'ws' (our own live server) | 'p2p' (players connect straight to each other, e.g. on Vercel)
 let room = null, acts = null
+// private messages to one player (voice call set-up, invitations, play-fight hits): handlers get (fromId, data)
+const directHandlers = new Set()
+export const onDirect = (fn) => { directHandlers.add(fn); return () => directHandlers.delete(fn) }
+const gotDirect = (from, d) => { if (d && typeof d === 'object' && live.players.has(from)) for (const fn of directHandlers) fn(from, d) }
+// told when someone arrives / leaves (voice uses it)
+const peerHooks = new Set()
+export const onPeers = (fn) => { peerHooks.add(fn); return () => peerHooks.delete(fn) }
+export const netMode = () => mode
+export const p2pRoom = () => room
+/** what my character is doing right now (an emote code, see EMOTE in Anime.jsx), sent with my position */
+live.emote = { code: 0, until: 0 }
 // the live server: the same site by default (npm run serve / Render), or set VITE_LIVE_URL
 // (e.g. wss://our-world.onrender.com/live) when the page itself is hosted somewhere static like Vercel
 const LIVE_URL = import.meta.env.VITE_LIVE_URL
@@ -30,7 +42,8 @@ const wsUrl = () => LIVE_URL || `${location.protocol === 'https:' ? 'wss' : 'ws'
 // everything that comes from other players is checked before use
 const clean = (s) => String(s ?? '').replace(/[\u0000-\u001f\u007f<>]/g, '').trim().slice(0, 18)
 const num = (v, lim = 1e6) => (Number.isFinite(v) ? Math.max(-lim, Math.min(lim, v)) : 0)
-const cleanS = (s) => (Array.isArray(s) ? [num(s[0]), num(s[1], 1e4), num(s[2]), num(s[3], 100), num(s[4], 50), s[5] ? 1 : 0] : null)
+const emoteOf = (v) => Math.max(0, Math.min(31, Math.floor(num(v)) || 0))
+const cleanS = (s) => (Array.isArray(s) ? [num(s[0]), num(s[1], 1e4), num(s[2]), num(s[3], 100), num(s[4], 50), emoteOf(s[5])] : null)
 const cleanAvatar = (a) => Math.max(0, Math.min(23, Math.floor(num(a)) || 0))
 
 // every position update is kept with the time it arrived, so the others can be drawn gliding
@@ -51,7 +64,7 @@ function upsert(p) {
   return o
 }
 const syncRoster = () => useNet.getState().set({ roster: [...live.players].map(([id, o]) => ({ id, name: o.name, avatar: o.avatar })) })
-function pushFeed(name, text) {
+export function pushFeed(name, text) {
   const item = { key: Math.random(), name, text }
   useNet.getState().set({ feed: [...useNet.getState().feed, item].slice(-4) })
   setTimeout(() => useNet.getState().set({ feed: useNet.getState().feed.filter((x) => x !== item) }), 6000)
@@ -69,6 +82,7 @@ function gone(id) {
   live.players.delete(id); syncRoster()
   pushFeed(o.name, 'left the garden 👋')
   if (useNet.getState().target === id) useNet.getState().set({ target: null })
+  for (const fn of peerHooks) fn('leave', id)
 }
 
 function open() {
@@ -80,23 +94,32 @@ function open() {
     try { m = JSON.parse(e.data) } catch { return }
     const N = useNet.getState()
     if (m.t === 'welcome') {
+      // the server's clock, so the animals move the same for everyone (half the trip time is a fair guess)
+      if (Number.isFinite(m.now)) clock.offset = m.now - Date.now() + 40
       live.players.clear()
       m.players.forEach(upsert)
       N.set({ status: 'live', me: { id: m.id, ...hello } })
       syncRoster()
+      for (const p of m.players) for (const fn of peerHooks) fn('join', p.id) // (voice says hi to everyone already here)
     } else if (m.t === 'join') {
       upsert(m); syncRoster(); pushFeed(m.name, 'entered the garden 🌷'); sfx.pop()
+      for (const fn of peerHooks) fn('join', m.id)
     } else if (m.t === 'leave') {
       gone(m.id)
     } else if (m.t === 'tick') {
       for (const [id, ...s] of m.p) { if (id === N.me?.id) continue; const o = live.players.get(id); if (o) snap(o, s) }
     } else if (m.t === 'greet') {
       if (m.id !== N.me?.id) gotGreet(m.id, m.g)
+    } else if (m.t === 'to') {
+      gotDirect(m.from, m.d)
+    } else if (m.t === 'fx') {
+      gotAnimalEvent({ ...m.d, who: m.from })
     }
   }
   ws.onclose = () => {
     ws = null
     live.players.clear(); syncRoster()
+    for (const fn of peerHooks) fn('reset')
     // no live server here at all (a static host like Vercel): connect to the others directly instead
     if (!everOpen && !LIVE_URL) return fallback()
     useNet.getState().set({ status: 'offline' })
@@ -118,8 +141,8 @@ async function fallback() {
   const turn = import.meta.env.VITE_TURN_URLS
   const turnConfig = turn ? [{ urls: turn.split(',').map((u) => u.trim()), username: import.meta.env.VITE_TURN_USER, credential: import.meta.env.VITE_TURN_PASS }] : undefined
   room = joinRoom({ appId: 'nowrin-dream-garden/our-world', identity: 'none', turnConfig }, 'garden')
-  const hi = room.makeAction('hi'), st = room.makeAction('st'), gr = room.makeAction('gr')
-  acts = { hi, st, gr }
+  const hi = room.makeAction('hi'), st = room.makeAction('st'), gr = room.makeAction('gr'), to = room.makeAction('to'), fx = room.makeAction('fx')
+  acts = { hi, st, gr, to, fx }
   const counts = new Map() // flood guard per peer
   const ok = (id) => {
     const now = Date.now(), c = counts.get(id) || { n: 0, t: now }
@@ -127,7 +150,7 @@ async function fallback() {
     counts.set(id, c)
     return ++c.n <= 40
   }
-  room.onPeerJoin(({ peerId }) => { hi.send(hello, { target: peerId }).catch(() => {}); lastSent = '' })
+  room.onPeerJoin(({ peerId }) => { hi.send(hello, { target: peerId }).catch(() => {}); lastSent = ''; for (const fn of peerHooks) fn('join', peerId) })
   room.onPeerLeave(({ peerId }) => { counts.delete(peerId); gone(peerId) })
   hi.onMessage((d, { peerId }) => {
     if (!ok(peerId) || !d || typeof d !== 'object') return
@@ -143,6 +166,8 @@ async function fallback() {
     if (o && s) snap(o, s)
   })
   gr.onMessage((d, { peerId }) => { if (ok(peerId)) gotGreet(peerId, Math.floor(num(d))) })
+  to.onMessage((d, { peerId }) => { if (ok(peerId)) gotDirect(peerId, d) })
+  fx.onMessage((d, { peerId }) => { if (ok(peerId) && d && typeof d === 'object') gotAnimalEvent({ ...d, who: peerId }) })
   useNet.getState().set({ status: 'live', me: { id: 'me', ...hello } })
 }
 
@@ -161,10 +186,33 @@ export function join(name, avatar) {
   sendTimer = setInterval(() => {
     const me = live.me
     if (!me) return
-    const s = [+me.x.toFixed(2), +me.feet.toFixed(2), +me.z.toFixed(2), +me.yaw.toFixed(3), +me.speed.toFixed(2), live.myGreet && live.time - live.myGreet.t < 2.5 ? 1 : 0]
+    const s = [+me.x.toFixed(2), +me.feet.toFixed(2), +me.z.toFixed(2), +me.yaw.toFixed(3), +me.speed.toFixed(2), myEmote()]
     const k = s.join(), now = Date.now()
     if (k !== lastSent || (mode === 'p2p' && now - lastSentT > 1000)) { lastSent = k; lastSentT = now; sendState(s) }
   }, 100)
+}
+
+/** my current emote code: an action (punch, dance…) if one is playing, else a wave while greeting */
+export function myEmote() {
+  const e = live.emote
+  if (e.code && (e.until === 0 || live.time < e.until)) return e.code
+  if (e.code && e.until && live.time >= e.until) e.code = 0
+  return live.myGreet && live.time - live.myGreet.t < 2.5 ? 1 : 0
+}
+/** play an emote on my character for `secs` seconds (0 = until changed) */
+export function setEmote(code, secs = 0) { live.emote.code = code; live.emote.until = secs ? live.time + secs : 0 }
+
+// animal events (taps, scares) go to everyone
+setSender((ev) => {
+  const d = { a: ev.a, kind: ev.kind, T0: +ev.T0.toFixed(3), dx: +(ev.dx || 0).toFixed(3), dz: +(ev.dz || 0).toFixed(3), x: +(ev.x || 0).toFixed(2), z: +(ev.z || 0).toFixed(2) }
+  if (mode === 'ws') { if (ws && ws.readyState === 1) ws.send(JSON.stringify({ t: 'fx', d })) }
+  else if (acts && live.players.size) acts.fx.send(d).catch(() => {})
+})
+
+/** a private message to one player */
+export function sendTo(id, d) {
+  if (mode === 'ws') { if (ws && ws.readyState === 1) ws.send(JSON.stringify({ t: 'to', to: id, d })) }
+  else if (acts) acts.to.send(d, { target: id }).catch(() => {})
 }
 
 /** say hi (shown over my head for everyone, and in my own bubble) */

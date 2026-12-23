@@ -4,6 +4,8 @@ import { useNet, join, greet, GREETS } from '../net/net'
 import { AVATARS, portrait } from '../net/avatars'
 import { HER, ME } from '../config'
 import { sfx } from '../audio/ambience'
+import PlayUI from './PlayUI'
+import { startVoice } from '../net/voice'
 
 /* ------------------------------------------------------------------ lobby: name + character */
 export function Lobby() {
@@ -18,6 +20,8 @@ export function Lobby() {
     sessionStorage.setItem('garden-in', '1') // this tab is inside: a reload brings it straight back in
     join(n, pick)
     set({ entered: true })
+    // voice is on from the start (unless they turned it off last time); the mic button mutes
+    if (localStorage.getItem('garden-voice') !== 'off') startVoice()
     sfx.chime?.(false)
   }
   useEffect(() => { if (!entered && sessionStorage.getItem('garden-in') && localStorage.getItem('garden-name')) go() }, [])
@@ -220,6 +224,7 @@ export default function Social() {
       {started && <MiniMap onOpen={() => setBig(true)} />}
       <Compass />
       {started && <Greets />}
+      {started && <PlayUI />}
       {big && <BigMap onClose={() => setBig(false)} />}
     </>
   )

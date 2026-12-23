@@ -1,7 +1,8 @@
-import { useMemo, useRef } from 'react'
+import { useEffect, useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
 import * as THREE from 'three'
 import { heightAt, TILE, wrapNear } from '../world/terrain'
+import { now, hash, onAnimal, animalEvent } from '../world/shared'
 import { live } from '../store'
 import { SPOTS } from '../gallery/Gallery'
 import { sfx } from '../audio/ambience'
@@ -89,31 +90,38 @@ const panOf = (v, camera, tmp) => { const sp = tmp.copy(v).project(camera); retu
 
 function Flyer({ seed, sp = SPECIES.cockatiel }) {
   const root = useRef(), wings = useRef([])
-  const st = useMemo(() => ({ a: seed * 2.1, r: 4 + (seed % 3) * 1.7, h: 2.2 + (seed % 2) * 1.3, sp: 0.32 + seed * 0.05, c: new THREE.Vector3(), prev: new THREE.Vector3(), init: false, spin: 0, boost: 0 }), [seed])
+  const st = useMemo(() => ({ a: seed * 2.1, r: 4 + (seed % 3) * 1.7, h: 2.2 + (seed % 2) * 1.3, sp: 0.32 + seed * 0.05, c: new THREE.Vector3(), prev: new THREE.Vector3(), spin: 0, boost: 0, tapT: -99,
+    hx: (hash(seed, 21) - 0.5) * FLY_TILE, hz: (hash(seed, 22) - 0.5) * FLY_TILE }), [seed])
+  const key = 'ck' + seed
+  useEffect(() => onAnimal((ev) => {
+    if (ev.a !== key || ev.kind !== 'spin') return
+    st.tapT = ev.T0
+    sfx.flutter(sp.call === 'hornbill' ? 1.4 : 1); if (cam.current) sfx[sp.call](panOf(live.birds[seed].pos, cam.current, tmp.s))
+  }), [key])
   const tmp = useMemo(() => ({ f: new THREE.Vector3(), p: new THREE.Vector3(), s: new THREE.Vector3(), q: new THREE.Quaternion(), roll: new THREE.Quaternion(), m: new THREE.Matrix4() }), [])
   const cam = useRef()
   // tap a flying bird: it does a happy barrel roll, speeds up and sings
   useMemo(() => {
-    live.birds[seed] = { pos: new THREE.Vector3(), r: 0.32 * sp.scale / 1.7, tap: () => { st.spin = 1; st.boost = 1; sfx.flutter(sp.call === 'hornbill' ? 1.4 : 1); if (cam.current) sfx[sp.call](panOf(live.birds[seed].pos, cam.current, tmp.s)) } }
+    live.birds[seed] = { pos: new THREE.Vector3(), r: 0.32 * sp.scale / 1.7, tap: () => { if (now() - st.tapT > 2.5) animalEvent({ a: key, kind: 'spin' }) } }
   }, [seed])
   useFrame(({ camera }, dtRaw) => {
     const dt = Math.min(dtRaw, 0.05), t = live.time, o = root.current
     if (!o) return
     cam.current = camera
     camera.getWorldDirection(tmp.f); tmp.f.y = 0; tmp.f.normalize()
-    // they circle a point ahead of her, so they stay in view
-    tmp.p.copy(camera.position).addScaledVector(tmp.f, 7)
-    if (!st.init) { st.c.copy(tmp.p); st.init = true }
-    st.c.lerp(tmp.p, 1 - Math.exp(-dt * 0.5))
-    st.boost = Math.max(0, st.boost - dt * 0.5)
-    st.a += dt * st.sp * (1 + st.boost * 1.6)
+    // each circles its own spot in the garden (repeating every few dozen metres), on the shared clock
+    const T = now(), e = Math.max(0, T - st.tapT)
+    st.c.set(wrapNear(st.hx, camera.position.x, FLY_TILE), 0, wrapNear(st.hz, camera.position.z, FLY_TILE))
+    // tapped (by anyone): a happy barrel roll and a burst of speed
+    st.boost = Math.max(0, 1 - e * 0.5); st.spin = Math.max(0, 1 - e * 0.9)
+    const ee = Math.min(e, 2)
+    st.a = seed * 2.1 + T * st.sp + st.sp * 1.6 * (ee - 0.25 * ee * ee)
     const a = st.a, r = st.r * (1 + 0.25 * Math.sin(a * 0.7 + seed))
     const x = st.c.x + Math.cos(a) * r, z = st.c.z + Math.sin(a) * r * 0.6
-    const y = Math.max(heightAt(x, z) + st.h, camera.position.y - 0.5) + Math.sin(a * 2.3 + seed) * 0.6 + st.boost * 1.2
+    const y = heightAt(x, z) + st.h + 0.8 + Math.sin(a * 2.3 + seed) * 0.6 + st.boost * 1.2
     st.prev.copy(o.position); o.position.set(x, y, z)
     live.birds[seed].pos.copy(o.position)
     const v = tmp.p.copy(o.position).sub(st.prev)
-    if (st.spin > 0) st.spin = Math.max(0, st.spin - dt * 0.9)
     if (v.lengthSq() > 1e-8) {
       tmp.m.lookAt(v, ZERO, UP)
       const roll = -Math.cos(a) * 0.35 + (1 - st.spin) * Math.PI * 2 * (st.spin > 0 ? 1 : 0)
@@ -125,7 +133,7 @@ function Flyer({ seed, sp = SPECIES.cockatiel }) {
     const flap = glide ? 0.1 + Math.sin(t * 2) * 0.05 : Math.sin(t * (sp.flap + st.boost * 8) + seed) * 0.85
     wings.current.forEach((w, i) => w && (w.rotation.z = i ? -flap : flap))  // the left wing is mirrored
     // a happy whistle now and then, from where the bird is
-    if (Math.random() < dt * 0.06) {
+    if (Math.random() < dt * 0.06 && camera.position.distanceTo(o.position) < 25) {
       const px = panOf(o.position, camera, tmp.s)
       if (Math.abs(px) < 1) sfx[sp.call](px)
     }
@@ -139,7 +147,20 @@ function Percher({ spot, seed }) {
   const base = useMemo(() => new THREE.Vector3(spot.x + spot.n.z * 0.3, spot.y + 0.62 + 1.45 + 0.13, spot.z - spot.n.x * 0.3), [spot])
   const pos = useMemo(() => base.clone(), [base])
   const perchQ = useMemo(() => new THREE.Quaternion().setFromAxisAngle(UP, Math.atan2(spot.n.x, spot.n.z)), [spot])
-  const st = useMemo(() => ({ fly: false, u: 0, A: new THREE.Vector3(), B: new THREE.Vector3(), R: 5, H: 3, dur: 11, sang: false }), [])
+  const st = useMemo(() => ({ fly: false, u: 0, A: new THREE.Vector3(), B: new THREE.Vector3(), R: 5, H: 3, dur: 11, sang: false, T0: 0 }), [])
+  const key = 'pc' + seed
+  useEffect(() => onAnimal((ev) => {
+    if (ev.a !== key || ev.kind !== 'fly' || st.fly) return
+    // take off away from whoever tapped it, around to one side (the same path for everyone)
+    const away = tmp.p.set(ev.dx, 0, ev.dz); if (away.lengthSq() < 1e-6) away.set(1, 0, 0); away.normalize()
+    const r = (i) => hash(seed, Math.floor(ev.T0 * 10), i)
+    st.A.copy(away).applyAxisAngle(UP, (r(1) - 0.5) * 1.2)
+    st.B.crossVectors(UP, st.A).multiplyScalar(r(2) < 0.5 ? 1 : -1)
+    st.R = 4 + r(3) * 3; st.H = 2.5 + r(4) * 2; st.dur = 9 + r(5) * 4
+    st.fly = true; st.T0 = ev.T0; st.u = 0; st.sang = false
+    sfx.flutter()
+    const c = cam.current; sfx.cockatiel(c ? panOf(pos, c, tmp.s) : 0)
+  }), [key])
   const tmp = useMemo(() => ({ p: new THREE.Vector3(), n: new THREE.Vector3(), s: new THREE.Vector3(), q: new THREE.Quaternion(), m: new THREE.Matrix4() }), [])
   const cam = useRef()
   const path = (e, out) => {
@@ -151,15 +172,8 @@ function Percher({ spot, seed }) {
       pos: pos.clone(), r: 0.3,
       tap: () => {
         if (st.fly) return
-        // take off away from her, around to one side
         const c = cam.current, away = tmp.p.copy(pos).sub(c ? c.position : ZERO).setY(0).normalize()
-        const a = (Math.random() - 0.5) * 1.2
-        st.A.copy(away).applyAxisAngle(UP, a) // outward, away from her
-        st.B.crossVectors(UP, st.A).multiplyScalar(Math.random() < 0.5 ? 1 : -1)
-        st.R = 4 + Math.random() * 3; st.H = 2.5 + Math.random() * 2; st.dur = 9 + Math.random() * 4
-        st.fly = true; st.u = 0; st.sang = false
-        sfx.flutter()
-        sfx.cockatiel(c ? panOf(pos, c, tmp.s) : 0)
+        animalEvent({ a: key, kind: 'fly', dx: away.x, dz: away.z })
       },
     }
   }, [pos])
@@ -171,8 +185,8 @@ function Percher({ spot, seed }) {
     if (!st.fly) { pos.x = wrapNear(base.x, camera.position.x, TILE.frames); pos.z = wrapNear(base.z, camera.position.z, TILE.frames) }
     const head = o.getObjectByName('head')
     if (st.fly) {
-      st.u += dt
-      const k = Math.min(1, st.u / st.dur), e = k * k * (3 - 2 * k)
+      st.u = now() - st.T0
+      const k = Math.min(1, Math.max(0, st.u) / st.dur), e = k * k * (3 - 2 * k)
       path(e, o.position)
       path(Math.min(1, e + 0.01), tmp.n)
       const v = tmp.n.sub(o.position)
@@ -207,6 +221,8 @@ function Percher({ spot, seed }) {
     </group>
   )
 }
+
+const FLY_TILE = 60
 
 export default function Cockatiels({ flyers = 3 }) {
   return (

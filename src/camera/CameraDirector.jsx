@@ -353,7 +353,10 @@ export default function CameraDirector() {
     const yaw = s.yaw + s.cxS * -0.12, pitch = s.pitch + s.cyS * 0.06
     const cp = Math.cos(pitch), dx3 = Math.sin(yaw) * cp, dy3 = Math.sin(pitch), dz3 = Math.cos(yaw) * cp
     const third = st.view === 'third'
-    const feet = s.rideH ? heightAt(s.x, s.z) + (s.h - EYE) : s.gyS + (s.h - EYE)
+    // feet never go below the ground: floating down (Q) lowers only the view, and on slopes the
+    // smoothed ground height can lag behind the real one
+    const g0 = heightAt(s.x, s.z)
+    const feet = s.rideH ? g0 + (s.h - EYE) : Math.max(g0, s.gyS) + Math.max(0, s.h - EYE)
     // me, for the other players, the bunny and the map
     live.me = live.me || {}
     Object.assign(live.me, { x: s.x, z: s.z, feet, yaw: s.yaw, speed: Math.hypot(s.vx, s.vz) + Math.abs(d1 / Math.max(dt, 1e-3)) * 0.5 })

@@ -4,6 +4,9 @@ import * as THREE from 'three'
 import { now, hash } from './shared'
 import { live } from '../store'
 import { SUN } from './Landscape'
+import { useValley } from '../store'
+import { setWeatherSound } from '../audio/ambience'
+import { create } from 'zustand'
 
 // The garden's weather, the same for everyone: it follows the shared clock. Every eight minutes the
 // sky decides again — clear, a drift of petals, or a light shower that leaves a rainbow behind.
@@ -15,10 +18,26 @@ export function season() {
   const s = Q.get('season')
   return SEASONS.includes(s) ? s : SEASONS[new Date().getMonth()]
 }
+/** what this visitor wants: the garden's own changing sky ('auto'), or one fixed weather / time */
+const loadSky = () => { try { return { weather: 'auto', time: 'auto', ...JSON.parse(localStorage.getItem('garden-sky') || '{}') } } catch { return { weather: 'auto', time: 'auto' } } }
+export const useSky = create((set) => ({ ...loadSky(), set }))
+export function setSky(p) {
+  useSky.getState().set(p)
+  const { weather, time } = useSky.getState()
+  try { localStorage.setItem('garden-sky', JSON.stringify({ weather, time })) } catch { /* */ }
+  if (p.time === 'day' || p.time === 'night') { live.skySlow = false; useValley.getState().set({ night: p.time === 'night' }) }
+  if (p.time === 'auto') skyState.last = null // pick up the garden's own time again
+}
+// the garden's own day: 13 minutes of daylight, then 7 of night, the same for everyone
+const DAY_LEN = 20 * 60, NIGHT_FROM = 13 * 60
+export const autoNight = (T) => ((T % DAY_LEN) + DAY_LEN) % DAY_LEN >= NIGHT_FROM
+const skyState = { last: null, soundT: 0 }
 const PERIOD = 480
 /** what the sky is doing at shared time T: { kind: 'clear'|'drift'|'rain'|'snow', amt 0..1, rainbow 0..1 } */
 export function weatherAt(T, sea = season()) {
-  const q = Q.get('weather')
+  const pick = useSky.getState().weather
+  const q = Q.get('weather') || (pick !== 'auto' ? pick : null)
+  if (q === 'rainbow') return { kind: 'clear', amt: 0, rainbow: 1, season: sea }
   const n = Math.floor(T / PERIOD), u = T / PERIOD - n
   const r = hash(n, 77, 3)
   let kind = r < 0.3 ? 'clear' : r < 0.62 ? 'drift' : 'rain'
@@ -29,7 +48,7 @@ export function weatherAt(T, sea = season()) {
   let amt = 0, rainbow = 0
   if (kind === 'rain' || kind === 'snow') amt = q ? 1 : ramp(0, 0.6)
   else if (kind === 'drift') amt = q ? 1 : ramp(0.05, 0.9)
-  if (kind === 'rain') rainbow = q === 'rain' ? 0.8 : Math.min(1, Math.max(0, (u - 0.6) / 0.05)) * Math.min(1, Math.max(0, (0.97 - u) / 0.12))
+  if (kind === 'rain') rainbow = q === 'rain' ? 0 : Math.min(1, Math.max(0, (u - 0.6) / 0.05)) * Math.min(1, Math.max(0, (0.97 - u) / 0.12))
   return { kind, amt, rainbow, season: sea }
 }
 
@@ -141,6 +160,20 @@ function Rainbow() {
 }
 
 export default function Weather({ count = 1600 }) {
-  useFrame(() => { live.weather = weatherAt(now()) }, -8)
+  useFrame(() => {
+    const T = now(), w = (live.weather = weatherAt(T))
+    // day and night come and go slowly by themselves (unless she picked one, or is stargazing)
+    const sky = useSky.getState()
+    if (sky.time === 'auto' && !live.skyHold) {
+      const n = autoNight(T)
+      if (skyState.last !== n) {
+        if (skyState.last !== null || useValley.getState().night !== n) live.skySlow = skyState.last !== null
+        skyState.last = n
+        useValley.getState().set({ night: n })
+      }
+    }
+    // the weather's sound, a few times a second
+    if (live.time > skyState.soundT) { skyState.soundT = live.time + 0.5; setWeatherSound(w.kind, w.amt) }
+  }, -8)
   return <><Particles count={count} /><Rainbow /></>
 }

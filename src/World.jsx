@@ -12,8 +12,7 @@ import CameraDirector from './camera/CameraDirector'
 import Planets from './night/Planets'
 import Peacocks from './creatures/Peacock'
 import Pets from './creatures/Pets'
-import PhotoAnimals, { PhotoFlyers } from './creatures/PhotoAnimals'
-import { FLYERS } from './creatures/zoo'
+import Animals3D, { Gliders } from './creatures/Animals3D'
 import Players from './net/Players'
 import Keepsakes from './net/Keepsakes'
 import Weather from './world/Weather'
@@ -58,7 +57,8 @@ function DayNight() {
   const s = useRef({ p: new URLSearchParams(location.search).has('night') ? 1 : 0 })
   useFrame((_, dtRaw) => {
     const dt = Math.min(dtRaw, 0.05), target = useValley.getState().night ? 1 : 0, st = s.current
-    st.p += Math.sign(target - st.p) * Math.min(Math.abs(target - st.p), dt / 7)
+    st.p += Math.sign(target - st.p) * Math.min(Math.abs(target - st.p), dt / (live.skySlow ? 40 : 7)) // the garden's own dusk and dawn take their time
+    if (Math.abs(target - st.p) < 1e-4) live.skySlow = false
     const e = st.p * st.p * (3 - 2 * st.p)
     const el = -0.1 + 0.36 * sm(0.45, 1, e)
     MOON.set(MOON_DIR.x * Math.cos(el), Math.sin(el), MOON_DIR.z * Math.cos(el)).normalize()
@@ -128,8 +128,8 @@ export default function World({ quality = 'high' }) {
       {!REEL && <Gallery />}
       {!REEL && <Cockatiels flyers={quality === 'low' ? 2 : 3} />}
       {!REEL && <Peacocks />}
-      {!REEL && <PhotoAnimals />}
-      {!REEL && FLYERS.length > 0 && <PhotoFlyers list={FLYERS} />}
+      {!REEL && <Animals3D />}
+      {!REEL && <Gliders count={quality === 'low' ? 6 : 10} />}
       {!REEL && <Players />}
       {!REEL && <Keepsakes />}
       {!REEL && <Weather count={quality === 'low' ? 900 : 1600} />}

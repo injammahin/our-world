@@ -104,7 +104,7 @@ export function stopAct(tell = true) {
 function cleanup(a) {
   if (live.follow) { live.follow = null; live.followRelease = null }
   live.hidden = null
-  if (a?.kind === 'stars' && a.night0 !== undefined) useValley.getState().set({ night: a.night0 })
+  if (a?.kind === 'stars') { live.skyHold = false; if (a.night0 !== undefined) useValley.getState().set({ night: a.night0 }) }
   if (a?.kind === 'ride') live.riding = null
 }
 function becomePartners(id) {
@@ -177,6 +177,7 @@ function begin(kind, other, opts, iAsked) {
     // lie down side by side; the sun sets and the stars come out (for the two of us)
     meet(0, iAsked ? 0 : 0.9)
     a.night0 = useValley.getState().night
+    live.skyHold = true
     later(() => { live.face?.(me.x + Math.sin(o.yaw || 0), me.z + Math.cos(o.yaw || 0)); setEmote(EMOTE.LIE) }, 60)
     later(() => useValley.getState().set({ night: true }), 900)
     thirdPerson()

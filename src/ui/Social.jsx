@@ -13,9 +13,13 @@ export function Lobby() {
   const [name, setName] = useState(() => localStorage.getItem('garden-name') || '')
   const [pick, setPick] = useState(() => Number(localStorage.getItem('garden-avatar') || 0))
   const [tab, setTab] = useState(() => (AVATARS[Number(localStorage.getItem('garden-avatar') || 0)]?.g === 'm' ? 'm' : 'f'))
+  const [err, setErr] = useState(false)
+  const nameRef = useRef()
   const go = (e) => {
     e?.preventDefault()
-    const n = name.trim().slice(0, 18) || 'Guest'
+    const n = name.trim().slice(0, 18)
+    // a name is needed: everyone inside sees it over your head
+    if (!n) { setErr(true); nameRef.current?.focus(); try { navigator.vibrate?.(40) } catch { /* */ } return }
     localStorage.setItem('garden-name', n); localStorage.setItem('garden-avatar', String(pick))
     sessionStorage.setItem('garden-in', '1') // this tab is inside: a reload brings it straight back in
     join(n, pick)
@@ -32,7 +36,8 @@ export function Lobby() {
       <form className="lobby-card" onSubmit={go}>
         <h1>{HER}'s Dream Garden</h1>
         <p className="lobby-sub">Write your name, choose your character and step in. Everyone inside can see you 🌸</p>
-        <input className="lobby-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="Your name" maxLength={18} autoComplete="off" />
+        <input ref={nameRef} className={`lobby-name ${err ? 'err' : ''}`} value={name} onChange={(e) => { setName(e.target.value); if (e.target.value.trim()) setErr(false) }} placeholder="Your name (needed)" maxLength={18} autoComplete="off" enterKeyHint="go" />
+        {err && <p className="lobby-err">Please write your name first 🌷</p>}
         <div className="lobby-tabs">
           <button type="button" className={tab === 'f' ? 'on' : ''} onClick={() => setTab('f')}>Girls</button>
           <button type="button" className={tab === 'm' ? 'on' : ''} onClick={() => setTab('m')}>Boys</button>
@@ -45,7 +50,7 @@ export function Lobby() {
             </button>
           ))}
         </div>
-        <button className="lobby-go" type="submit">Enter the garden</button>
+        <button className={`lobby-go ${name.trim() ? '' : 'wait'}`} type="submit">{name.trim() ? `Enter the garden as ${name.trim().slice(0, 18)}` : 'Enter the garden'}</button>
       </form>
     </div>
   )

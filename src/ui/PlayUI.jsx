@@ -12,6 +12,7 @@ import { useMusic, toggleMusic, setMusic } from '../audio/music'
 import { setEmote } from '../net/net'
 import { EMOTE } from '../net/Anime'
 import { create } from 'zustand'
+import { useSky, setSky } from '../world/Weather'
 
 const useMe = create((set) => ({ carrot: false, set }))
 function setCarrot(on) {
@@ -129,6 +130,19 @@ function Mine() {
       <button className={`chip ${ptt ? 'on' : ''}`} onClick={() => setPtt(!ptt)}><span>🎙️</span>Push-to-talk {ptt ? 'on' : 'off'}</button>
       <button className="chip" onClick={() => useLetters.getState().set({ inbox: true })}><span>💌</span>Letters{unread ? ` (${unread})` : ''}</button>
       {pea && pea.d < 5 && <button className="chip on" onClick={() => rideAlone()}><span>🦚</span>Ride the peacock</button>}
+      <SkyPicker />
+    </div>
+  )
+}
+/** the sky changes by itself; anyone can fix the weather and the time of day they like (just for them) */
+const WEATHERS = [['auto', '✨', 'Changing'], ['clear', '☀️', 'Clear'], ['drift', '🌸', 'Petals'], ['rain', '🌧️', 'Rain'], ['snow', '🌨️', 'Snow'], ['rainbow', '🌈', 'Rainbow']]
+const TIMES = [['auto', '🔄', 'Day & night'], ['day', '☀️', 'Always day'], ['night', '🌙', 'Always night']]
+function SkyPicker() {
+  const weather = useSky((s) => s.weather), time = useSky((s) => s.time)
+  return (
+    <div className="sky">
+      <div><b>Weather</b>{WEATHERS.map(([k, i, n]) => <button key={k} className={`chip ${weather === k ? 'on' : ''}`} onClick={() => setSky({ weather: k })}><span>{i}</span>{n}</button>)}</div>
+      <div><b>Sky</b>{TIMES.map(([k, i, n]) => <button key={k} className={`chip ${time === k ? 'on' : ''}`} onClick={() => setSky({ time: k })}><span>{i}</span>{n}</button>)}</div>
     </div>
   )
 }

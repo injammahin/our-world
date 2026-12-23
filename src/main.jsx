@@ -6,4 +6,7 @@ import '@fontsource/manrope/600.css'
 import './styles.css'
 import App from './App'
 
-createRoot(document.getElementById('root')).render(<App />)
+import ZooPage from './creatures/zooPage'
+
+const zoo = new URLSearchParams(location.search).has('zoo')
+createRoot(document.getElementById('root')).render(zoo ? <ZooPage /> : <App />)

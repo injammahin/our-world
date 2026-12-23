@@ -60,14 +60,56 @@ function build() {
       g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.045, t + 0.012); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.085)
       o.connect(g).connect(p); o.start(t); o.stop(t + 0.1)
     }
-    timers.push(setTimeout(chirp, 1500 + Math.random() * 5500))
+    // fewer birds sing in the rain or snow
+    timers.push(setTimeout(chirp, (1500 + Math.random() * 5500) * (1 + wx.rain * 4 + wx.snow * 2)))
   }
   timers.push(setTimeout(chirp, 800))
 
 }
 
+/* ------------------------------------------------------------------ weather you can hear */
+const wx = { rain: 0, snow: 0, breeze: 0, nodes: null }
+function buildWeather() {
+  const white = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate), d = white.getChannelData(0)
+  for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1
+  const src = (buf) => { const s = ctx.createBufferSource(); s.buffer = buf; s.loop = true; s.start(0, Math.random()); return s }
+  // rain: a soft hiss of countless drops, a low patter on the leaves, and single drops close by
+  const hiss = src(white), hf = ctx.createBiquadFilter(), hg = ctx.createGain()
+  hf.type = 'bandpass'; hf.frequency.value = 4200; hf.Q.value = 0.6; hg.gain.value = 0
+  hiss.connect(hf).connect(hg).connect(master)
+  const pat = src(white), pf = ctx.createBiquadFilter(), pg = ctx.createGain()
+  pf.type = 'lowpass'; pf.frequency.value = 900; pg.gain.value = 0
+  pat.connect(pf).connect(pg).connect(master)
+  // snow and breeze: a deep, hushed wind
+  const hush = src(noiseBuffer(ctx)), sf = ctx.createBiquadFilter(), sg = ctx.createGain()
+  sf.type = 'lowpass'; sf.frequency.value = 320; sg.gain.value = 0
+  hush.connect(sf).connect(sg).connect(master)
+  lfo(ctx, 0.07, 140, sf.frequency)
+  wx.nodes = { hg, pg, sg }
+  const drop = () => {
+    if (wx.rain > 0.05) {
+      const n = 1 + Math.floor(wx.rain * 3)
+      for (let i = 0; i < n; i++) {
+        const t = ctx.currentTime + Math.random() * 0.2, f = 1800 + Math.random() * 3500
+        tone('sine', f, f * 0.55, t, 0.03, 0.02 * wx.rain, Math.random() * 1.6 - 0.8)
+      }
+    }
+    timers.push(setTimeout(drop, 60 + Math.random() * 120))
+  }
+  drop()
+}
+/** the sky's sound: kind = 'clear' | 'drift' | 'rain' | 'snow', amt 0..1 */
+export function setWeatherSound(kind, amt) {
+  wx.rain = kind === 'rain' ? amt : 0; wx.snow = kind === 'snow' ? amt : 0; wx.breeze = kind === 'drift' ? amt : 0
+  if (!ctx || !wx.nodes) return
+  const t = ctx.currentTime, n = wx.nodes
+  n.hg.gain.setTargetAtTime(wx.rain * 0.09, t, 1.5)
+  n.pg.gain.setTargetAtTime(wx.rain * 0.16, t, 1.5)
+  n.sg.gain.setTargetAtTime(wx.snow * 0.22 + wx.breeze * 0.08, t, 2)
+}
+
 export function setAmbience(on) {
-  if (on && !ctx) build()
+  if (on && !ctx) { build(); buildWeather(); setWeatherSound(wx.rain ? 'rain' : wx.snow ? 'snow' : wx.breeze ? 'drift' : 'clear', Math.max(wx.rain, wx.snow, wx.breeze)) }
   if (!ctx) return
   if (on) ctx.resume()
   const t = ctx.currentTime
@@ -222,6 +264,24 @@ export const sfx = {
     const t = ctx.currentTime + 0.02
     for (let i = 0; i < 3; i++) voice('square', [[520, 0], [440, 0.06]], t + i * 0.13, 0.07, 0.035, pan, 1000, 4)
     voice('sawtooth', [[600, 0], [900, 0.1], [700, 0.3]], t + 0.45, 0.32, 0.04, pan, 1300, 4)
+  },
+  /** lamb: a wobbly little "baa" */
+  baa(pan = 0) {
+    if (!ready()) return
+    const t = ctx.currentTime + 0.02
+    voice('sawtooth', [[520, 0], [560, 0.1], [500, 0.5]], t, 0.6, 0.05, pan, 1500, 14, 2400)
+  },
+  /** piglet: two snuffly oinks */
+  oink(pan = 0) {
+    if (!ready()) return
+    const t = ctx.currentTime + 0.02
+    for (let i = 0; i < 2; i++) { voice('square', [[260, 0], [320, 0.05], [220, 0.14]], t + i * 0.2, 0.16, 0.05, pan, 800, 3); noiseHit(t + i * 0.2, 0.08, 0.03, 600) }
+  },
+  /** panda / fox / reindeer: a soft, cute squeak */
+  squeak(pan = 0) {
+    if (!ready()) return
+    const t = ctx.currentTime + 0.02
+    voice('sine', [[900, 0], [1300, 0.08], [1000, 0.2]], t, 0.25, 0.05, pan, 2400, 6)
   },
   /** a soft footstep in grass (k: 0 walking .. 1 running) */
   step(k = 0) {

@@ -10,7 +10,7 @@ import { sfx } from '../audio/ambience'
 // her cockatiels: soft grey body, white wing bar, lemon-yellow face and crest, orange cheek patches
 const mat = (c, r = 0.75, sheen = 0.1) => new THREE.MeshStandardMaterial({ color: c, roughness: r, emissive: c, emissiveIntensity: sheen })
 const eye = new THREE.MeshStandardMaterial({ color: '#140e0e', roughness: 0.15 }), glint = new THREE.MeshBasicMaterial({ color: '#ffffff' })
-function palette(c) {
+export function palette(c) {
   const P = { body: mat(c.body), dark: mat(c.dark), face: mat(c.face, 0.6, 0.18), cheek: mat(c.cheek, 0.5, 0.2), white: mat(c.white, 0.7, 0.15),
     beak: mat(c.beak, 0.4), crest: mat(c.crest, 0.6, 0.2), feet: mat(c.feet || '#c9a59a'), eye, glint, ...c.extra }
   for (const m of [P.body, P.dark, P.white]) m.side = THREE.DoubleSide

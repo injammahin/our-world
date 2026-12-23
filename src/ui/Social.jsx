@@ -72,6 +72,7 @@ function MiniMap({ onOpen }) {
       // rotate so the way she faces is up
       const cy = Math.cos(me.yaw), sy = Math.sin(me.yaw), target = useNet.getState().target
       for (const [pid, o] of live.players) {
+        if (live.hidden === pid) continue // hide and seek
         const p = posOf(pid), dx = p.x - me.x, dz = p.z - me.z
         let u = -(dx * cy - dz * sy), v = -(dx * sy + dz * cy) // right, up on the map
         const d = Math.hypot(u, v), lim = range * 0.98
@@ -100,7 +101,7 @@ function BigMap({ onClose }) {
       const c = cv.current, me = live.me
       if (!c || !me) return
       const x = c.getContext('2d'), W = c.width, H = c.height
-      const pts = [{ x: me.x, z: me.z, me: true }, ...[...live.players].map(([id, o]) => ({ ...posOf(id), o, id }))]
+      const pts = [{ x: me.x, z: me.z, me: true }, ...[...live.players].filter(([id]) => live.hidden !== id).map(([id, o]) => ({ ...posOf(id), o, id }))]
       let x0 = Math.min(...pts.map((p) => p.x)), x1 = Math.max(...pts.map((p) => p.x)), z0 = Math.min(...pts.map((p) => p.z)), z1 = Math.max(...pts.map((p) => p.z))
       const span = Math.max(80, x1 - x0, z1 - z0) * 1.25, cx = (x0 + x1) / 2, cz = (z0 + z1) / 2, k = Math.min(W, H) / span
       const g = x.createLinearGradient(0, 0, W, H); g.addColorStop(0, '#8ec27a'); g.addColorStop(1, '#5f9a6e')

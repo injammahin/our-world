@@ -41,8 +41,8 @@ function Rabbit({ seed, t0 }) {
   // a bunny visiting someone else: everyone sees it hop over to them
   useEffect(() => onAnimal((ev) => {
     if (ev.a !== st.key || !ev.who) return
-    if (ev.kind === 'visit') st.remote = ev.who
-    else if (ev.kind === 'free' && st.remote === ev.who) st.remote = null
+    if (ev.kind === 'visit' || ev.kind === 'follow') { st.remote = ev.who; st.follow = ev.kind === 'follow' }
+    else if (ev.kind === 'free' && st.remote === ev.who) { st.remote = null; st.follow = false }
   }), [st])
 
   const pickGoal = () => {
@@ -81,12 +81,17 @@ function Rabbit({ seed, t0 }) {
     // where this bunny is meant to be right now (the same for everyone): hopping around its home
     const T = now()
     const b = stroll(700 + seed, wrapNear(st.home0.x, cx, 140), wrapNear(st.home0.z, cz, 140), 3.5, st.hopLen / st.pace * 0.7, 6.5, T, 0.45, st.sched)
-    const rp = st.remote && live.players.get(st.remote)
+    const rp = st.remote === 'me' ? (live.me ? { p: live.me } : null) : st.remote && live.players.get(st.remote)
     if (st.remote && !rp) st.remote = null
     if (st.visiting || rp) st.mode = 'goal'
     if (rp) { // hop over to whoever it's visiting and sit in front of them
       const q = rp.p || { x: rp.s[0], z: rp.s[2], yaw: rp.s[3] }
-      st.goal.set(q.x + Math.sin(q.yaw) * 1.4, q.z + Math.cos(q.yaw) * 1.4); st.faceX = q.x; st.faceZ = q.z
+      if (st.follow) {
+        // following a carrot: hop along just behind and beside them, and look up at it
+        const sd = seed % 2 ? 0.75 : -0.75, ex = q.x - Math.sin(q.yaw) * 1.1 - Math.cos(q.yaw) * sd, ez = q.z - Math.cos(q.yaw) * 1.1 + Math.sin(q.yaw) * sd
+        if (Math.hypot(ex - st.goal.x, ez - st.goal.y) > 0.5 || st.state === 'sit') st.goal.set(ex, ez)
+      } else st.goal.set(q.x + Math.sin(q.yaw) * 1.4, q.z + Math.cos(q.yaw) * 1.4)
+      st.faceX = q.x; st.faceZ = q.z
       if (st.state === 'sit' || st.state === 'look' || st.state === 'sniff' || st.state === 'hide') st.state = 'turn'
     } else if (st.mode === 'goal' && !st.visiting) {
       // visit over: hop back to where it's meant to be, then follow the shared plan again
@@ -304,6 +309,18 @@ function Visit() {
     const ox = live.me ? live.me.x : camera.position.x, oz = live.me ? live.me.z : camera.position.z
     const tx = ox + tmp.f.x * 2.2, tz = oz + tmp.f.z * 2.2
     v.cx = ox; v.cz = oz
+    // holding a carrot: up to three bunnies nearby come and follow (everyone sees them follow)
+    if (t > (v.carrotT || 0)) {
+      v.carrotT = t + 0.8
+      const mine = (live.rabbits || []).filter((r) => r && r.remote === 'me')
+      if (live.carrot && live.me) {
+        if (mine.length < 3) {
+          let best = null, bd = 45
+          for (const r of live.rabbits || []) if (r && !r.remote && !r.visiting) { const d = Math.hypot(r.x - live.me.x, r.z - live.me.z); if (d < bd) { bd = d; best = r } }
+          if (best) { best.remote = 'me'; best.follow = true; best.mode = 'goal'; animalEvent({ a: best.key, kind: 'follow' }); sfx.hop?.() }
+        }
+      } else for (const r of mine) { r.remote = null; r.follow = false; animalEvent({ a: r.key, kind: 'free' }) }
+    }
     if (v.phase === 'idle') {
       if (t < v.next || !S.started || !S.entered || S.focus) return
       let best = null, bd = 1e9

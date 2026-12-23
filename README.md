@@ -62,3 +62,21 @@ you. They can't talk; to try voice, open the garden in a second browser or on yo
   hug, race, tag, rock paper scissors, sit together. Nothing starts until the other player says yes.
 - **Animals** follow one shared clock, so everyone sees the same peacock, bunny or bird in the
   same place; a tap or a scare shows up for everyone.
+
+## Together 💞
+
+In 🎮 **Play** you can now also: 🤝 hold hands and walk together, 🌷 plant a flower together (it stays in the
+garden with both names), 🌌 watch the sunset and the stars lying in the grass, 🙈 hide and seek, ✨ a glowing
+flower hunt (first to 10), 🌸 a petal fight (no health, first to 10 hits) and 🦚 fly on a peacock together.
+Every game keeps a small 🏆 score against each friend. Send a ✉️ **love letter**: it floats as a glowing envelope
+only that person can see. The top row has 🎵 a shared song (everyone hears the same beat), 💃 dance to it,
+🥕 a carrot the bunnies follow, and 🎙️ push-to-talk (hold the mic button, or V). Little birds land on the
+shoulder of anyone who stands still. Weather follows the seasons: petals, light rain with a rainbow after,
+autumn leaves, winter snow (try `?weather=rain` or `?season=autumn`).
+
+### Voice between different networks
+
+Phones on mobile data often can't connect voice directly. Add a TURN relay in Render → Environment:
+`CF_TURN_KEY_ID` + `CF_TURN_KEY_TOKEN` (Cloudflare Realtime TURN, free tier), or `METERED_DOMAIN` +
+`METERED_API_KEY` (metered.ca), or your own `TURN_URLS` / `TURN_USER` / `TURN_PASS`. The server hands them out at `/ice`.
+Flowers and letters are saved in `server/data/` (or `DATA_DIR`), and every browser keeps a copy too.

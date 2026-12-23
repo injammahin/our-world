@@ -4,13 +4,15 @@
 // call set-up messages. Nothing is recorded or stored anywhere.
 import { create } from 'zustand'
 import { live } from '../store'
-import { useNet, onDirect, onPeers, sendTo, netMode, p2pRoom } from './net'
+import { useNet, onDirect, onPeers, sendTo, netMode, p2pRoom, serverBase } from './net'
 
 export const NEAR = 100 // metres: closer than this, you hear each other
 const FAR = 120 // a little extra before hanging up, so walking along the edge doesn't flicker
 
 export const useVoice = create((set) => ({
   state: 'off', // off | starting | on | muted | error
+  ptt: (() => { try { return localStorage.getItem('garden-ptt') === '1' } catch { return false } })(), // push-to-talk: the mic only sends while held
+  talking: false, // push-to-talk: holding the button right now
   error: '',
   near: 0, // how many people I can hear right now
   set: (p) => set(p),
@@ -20,12 +22,15 @@ if (typeof window !== 'undefined') window.__voice = useVoice
 live.voiceLevel = new Map() // id -> 0..1 how loud they are talking right now ('me' for me)
 
 const turn = import.meta.env.VITE_TURN_URLS
-const ICE = [
+let ICE = [
   { urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] },
   { urls: 'stun:stun.cloudflare.com:3478' },
   ...(turn ? [{ urls: turn.split(',').map((u) => u.trim()), username: import.meta.env.VITE_TURN_USER, credential: import.meta.env.VITE_TURN_PASS }] : []),
 ]
 
+// the voice relay (for phones on mobile data etc.): the live server hands out logins
+let iceLoaded = null
+const loadIce = () => (iceLoaded ||= fetch(`${serverBase()}/ice`).then((r) => r.json()).then((j) => { if (Array.isArray(j.iceServers) && j.iceServers.length) ICE = j.iceServers }).catch(() => {}))
 let ctx = null, mic = null, micTrack = null, meAnalyser = null, loop = 0, timer = 0
 const peers = new Map() // id -> { pc, queue, out } (one call per nearby person)
 const voiceOn = new Map() // id -> true when they told us their voice is on
@@ -89,10 +94,19 @@ function newPc(id, caller) {
   if (caller) pc.addTransceiver(micTrack || 'audio', { direction: 'sendrecv' })
   pc.onicecandidate = (e) => e.candidate && sendTo(id, { k: 'v', a: 'ice', c: e.candidate.toJSON() })
   pc.ontrack = (e) => attach(id, e.streams[0] || new MediaStream([e.track]))
-  pc.onconnectionstatechange = () => { if (pc.connectionState === 'failed' || pc.connectionState === 'closed') { if (peers.get(id)?.pc === pc) hangUp(id, false) } }
+  pc.onconnectionstatechange = () => {
+    if (peers.get(id)?.pc !== pc) return
+    if (pc.connectionState === 'failed') {
+      // try once more over a different route (the relay), then give up until we meet again
+      if (caller && !P.restarted) { P.restarted = true; pc.restartIce?.(); pc.createOffer({ iceRestart: true }).then((o) => pc.setLocalDescription(o)).then(() => sendTo(id, { k: 'v', a: 'sdp', sdp: pc.localDescription.toJSON() })).catch(() => hangUp(id)) }
+      else hangUp(id)
+    } else if (pc.connectionState === 'closed') hangUp(id, false)
+  }
   return P
 }
 async function call(id) {
+  await loadIce()
+  if (peers.has(id)) return
   const P = newPc(id, true)
   try {
     await P.pc.setLocalDescription(await P.pc.createOffer())
@@ -112,8 +126,14 @@ async function gotSignal(id, d) {
   if (d.a === 'sdp' && d.sdp && typeof d.sdp.sdp === 'string' && d.sdp.sdp.length < 12000) {
     let P = peers.get(id)
     try {
-      if (d.sdp.type === 'offer') {
+      if (d.sdp.type === 'offer' && P?.pc && P.pc.connectionState !== 'closed' && P.pc.remoteDescription && P.pc.signalingState === 'stable') {
+        // they're trying a new route on the same call
+        await P.pc.setRemoteDescription(d.sdp)
+        await P.pc.setLocalDescription(await P.pc.createAnswer())
+        sendTo(id, { k: 'v', a: 'sdp', sdp: P.pc.localDescription.toJSON() })
+      } else if (d.sdp.type === 'offer') {
         if (P) hangUp(id, false) // a fresh call from them replaces an old one
+        await loadIce()
         P = newPc(id, false)
         voiceOn.set(id, true)
         await P.pc.setRemoteDescription(d.sdp)
@@ -215,6 +235,8 @@ export async function startVoice() {
     return
   }
   V.set({ state: 'on' })
+  if (V.ptt) micTrack.enabled = false // push-to-talk: silent until the button is held
+  loadIce()
   try { localStorage.removeItem('garden-voice') } catch { /* private mode */ }
   cancelAnimationFrame(loop); loop = requestAnimationFrame(frame)
   clearInterval(timer); timer = setInterval(manage, 1000)
@@ -230,10 +252,24 @@ export async function startVoice() {
     }
   }
 }
+/** push-to-talk on / off (a setting, remembered) */
+export function setPtt(on) {
+  try { localStorage.setItem('garden-ptt', on ? '1' : '0') } catch { /* */ }
+  useVoice.getState().set({ ptt: on, talking: false })
+  if (micTrack) micTrack.enabled = !on && useVoice.getState().state === 'on'
+}
+/** push-to-talk: hold to talk */
+export function talk(down) {
+  const V = useVoice.getState()
+  if (!V.ptt || !micTrack || V.state === 'muted') return
+  micTrack.enabled = down
+  V.set({ talking: down })
+}
 /** mute / unmute my mic (I still hear the others) */
 export function toggleMute() {
   const V = useVoice.getState()
   if (!micTrack) return
+  if (V.ptt) return
   micTrack.enabled = V.state !== 'on'
   V.set({ state: micTrack.enabled ? 'on' : 'muted' })
 }

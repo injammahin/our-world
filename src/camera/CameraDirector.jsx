@@ -290,7 +290,7 @@ export default function CameraDirector() {
       if (!st.moved) st.set({ moved: true })
     }
     s.yawT += turn * 1.7 * dt
-    s.hT = clamp(s.hT + lift * 1.6 * dt, 0.45, 7)
+    s.hT = clamp(s.hT + lift * 1.6 * dt, 0.45, s.rideH ? 40 : 7)
     // the bunny is coming to talk: float back down to meet it
     if ((live.visit.phase === 'come' || live.visit.phase === 'talk') && !lift && s.hT > EYE + 0.5) s.hT = damp(s.hT, EYE, 1.2, dt)
     // like a real game: start walking; keep going forward and it builds into a run over a few seconds
@@ -318,6 +318,15 @@ export default function CameraDirector() {
     s.dash -= d1; s.slide -= s1
     s.x += s.vx * dt + fx * d1 + rx * s1
     s.z += s.vz * dt + fz * d1 + rz * s1
+    // holding hands / riding a peacock: carried along by someone (or something) else
+    const fw = live.follow?.()
+    if (fw) {
+      if ((fwd || side) && live.followRelease && t > (live.followFrom || 0) + 0.8) live.followRelease()
+      const k = fw.snap ? 1 : 1 - Math.exp(-dt * 10)
+      s.x += (fw.x - s.x) * k; s.z += (fw.z - s.z) * k; s.vx = s.vz = 0; s.dash = s.slide = 0; s.goto = null
+      if (fw.yaw !== undefined && !s.drag && s.pts.size === 0) { let dy = fw.yaw - s.yawT; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); s.yawT += dy * Math.min(1, dt * 3) }
+      if (fw.y !== undefined) { s.h = s.hT = Math.max(0.45, fw.y - heightAt(s.x, s.z) + EYE); s.rideH = true }
+    } else if (s.rideH) { s.rideH = false; s.hT = EYE }
     const speed = Math.hypot(s.vx, s.vz) + Math.abs(d1 / Math.max(dt, 1e-3)) * 0.3
     s.phase += speed * dt * 4.2
     // when running, the view widens a little (no shaking)
@@ -344,7 +353,7 @@ export default function CameraDirector() {
     const yaw = s.yaw + s.cxS * -0.12, pitch = s.pitch + s.cyS * 0.06
     const cp = Math.cos(pitch), dx3 = Math.sin(yaw) * cp, dy3 = Math.sin(pitch), dz3 = Math.cos(yaw) * cp
     const third = st.view === 'third'
-    const feet = s.gyS + (s.h - EYE)
+    const feet = s.rideH ? heightAt(s.x, s.z) + (s.h - EYE) : s.gyS + (s.h - EYE)
     // me, for the other players, the bunny and the map
     live.me = live.me || {}
     Object.assign(live.me, { x: s.x, z: s.z, feet, yaw: s.yaw, speed: Math.hypot(s.vx, s.vz) + Math.abs(d1 / Math.max(dt, 1e-3)) * 0.5 })

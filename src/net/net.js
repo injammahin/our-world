@@ -2,6 +2,7 @@ import { create } from 'zustand'
 import { live } from '../store'
 import { sfx } from '../audio/ambience'
 import { clock, setSender, gotAnimalEvent } from '../world/shared'
+import { mergeKept, allKept, setKeepSender } from './keep'
 
 // the greetings everyone can send (the server only relays their index)
 export const GREETS = ['👋 Hi!', 'Hello! 😊', "Let's go! 🏃", "Let's play! 🎈", 'Come here! 💫', 'Follow me! 🌸', 'Wow! ✨', 'Love this ❤️']
@@ -101,6 +102,10 @@ function open() {
       N.set({ status: 'live', me: { id: m.id, ...hello } })
       syncRoster()
       for (const p of m.players) for (const fn of peerHooks) fn('join', p.id) // (voice says hi to everyone already here)
+      // the garden's memory: take what the server has, hand back what only this browser remembers
+      mergeKept(m.kept)
+      const have = new Set((m.kept || []).map((k) => k.id)), mine = allKept().filter((k) => !have.has(k.id))
+      for (let i = 0; i < mine.length; i += 30) ws.send(JSON.stringify({ t: 'keep', items: mine.slice(i, i + 30) }))
     } else if (m.t === 'join') {
       upsert(m); syncRoster(); pushFeed(m.name, 'entered the garden 🌷'); sfx.pop()
       for (const fn of peerHooks) fn('join', m.id)
@@ -112,6 +117,8 @@ function open() {
       if (m.id !== N.me?.id) gotGreet(m.id, m.g)
     } else if (m.t === 'to') {
       gotDirect(m.from, m.d)
+    } else if (m.t === 'kept') {
+      mergeKept(m.items)
     } else if (m.t === 'fx') {
       gotAnimalEvent({ ...m.d, who: m.from })
     }
@@ -141,8 +148,9 @@ async function fallback() {
   const turn = import.meta.env.VITE_TURN_URLS
   const turnConfig = turn ? [{ urls: turn.split(',').map((u) => u.trim()), username: import.meta.env.VITE_TURN_USER, credential: import.meta.env.VITE_TURN_PASS }] : undefined
   room = joinRoom({ appId: 'nowrin-dream-garden/our-world', identity: 'none', turnConfig }, 'garden')
-  const hi = room.makeAction('hi'), st = room.makeAction('st'), gr = room.makeAction('gr'), to = room.makeAction('to'), fx = room.makeAction('fx')
-  acts = { hi, st, gr, to, fx }
+  const hi = room.makeAction('hi'), st = room.makeAction('st'), gr = room.makeAction('gr'), to = room.makeAction('to'), fx = room.makeAction('fx'), kp = room.makeAction('kp')
+  acts = { hi, st, gr, to, fx, kp }
+  kp.onMessage((d, { peerId }) => { if (ok(peerId) && Array.isArray(d)) mergeKept(d.slice(0, 40)) })
   const counts = new Map() // flood guard per peer
   const ok = (id) => {
     const now = Date.now(), c = counts.get(id) || { n: 0, t: now }
@@ -150,7 +158,9 @@ async function fallback() {
     counts.set(id, c)
     return ++c.n <= 40
   }
-  room.onPeerJoin(({ peerId }) => { hi.send(hello, { target: peerId }).catch(() => {}); lastSent = ''; for (const fn of peerHooks) fn('join', peerId) })
+  room.onPeerJoin(({ peerId }) => { hi.send(hello, { target: peerId }).catch(() => {}); lastSent = ''; for (const fn of peerHooks) fn('join', peerId)
+    // share the flowers (and the letters for them) with whoever arrives
+    const items = allKept().filter((k) => k.type === 'flower').slice(-40); if (items.length) kp.send(items, { target: peerId }).catch(() => {}) })
   room.onPeerLeave(({ peerId }) => { counts.delete(peerId); gone(peerId) })
   hi.onMessage((d, { peerId }) => {
     if (!ok(peerId) || !d || typeof d !== 'object') return
@@ -201,6 +211,14 @@ export function myEmote() {
 }
 /** play an emote on my character for `secs` seconds (0 = until changed) */
 export function setEmote(code, secs = 0) { live.emote.code = code; live.emote.until = secs ? live.time + secs : 0 }
+
+// new flowers and letters go to the server (which tells the right people), or straight to the others
+setKeepSender((items) => {
+  if (mode === 'ws') { if (ws && ws.readyState === 1) ws.send(JSON.stringify({ t: 'keep', items })) }
+  else if (acts && live.players.size) acts.kp.send(items).catch(() => {})
+})
+/** where the live server is (for the voice relay logins) */
+export const serverBase = () => (LIVE_URL ? LIVE_URL.replace(/^ws/, 'http').replace(/\/live$/, '') : '')
 
 // animal events (taps, scares) go to everyone
 setSender((ev) => {

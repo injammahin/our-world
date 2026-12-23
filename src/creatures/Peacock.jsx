@@ -82,6 +82,7 @@ const PEA_TILE = 140
 // where each peacock lives in every 140 m stretch of the garden (the first one near where she comes in)
 const PEA_HOME = [[5, 22], [-38, -30], [44, -48], [-20, 55], [60, 30]]
 const FLIGHT = 11 // seconds in the air
+const RIDE = 24 // a ride: someone hopped on its back, it grows big and flies a long, high loop
 
 function Peacock({ seed }) {
   const root = useRef(), body = useRef(), head = useRef(), fan = useRef([]), legs = useRef([]), wings = useRef([])
@@ -89,6 +90,7 @@ function Peacock({ seed }) {
   const st = useMemo(() => ({ x: 0, z: 0, yaw: 0, show: 0, fly: 0, phase: 0, base: {}, p0: {}, p1: {}, q: {}, lastCall: -99, lastFlight: -1 }), [seed])
   const fanUntil = useRef(0)
   useEffect(() => onAnimal((ev) => {
+    if (ev.a === key && ev.kind === 'ride') { st.ride = ev.T0; st.rideA = null; sfx.peacock(0); return }
     if (ev.a !== key || ev.kind !== 'fan') return
     fanUntil.current = ev.T0 + 8
     if (Math.hypot(st.x - (live.me?.x ?? 0), st.z - (live.me?.z ?? 0)) < 40) sfx.peacock(0)
@@ -107,11 +109,27 @@ function Peacock({ seed }) {
     const walk = (TT, out) => stroll(500 + seed, hx, hz, 6, 0.55, 11, TT, 0.35, out)
     // now and then it takes off: a long low glide in a wide loop, the train streaming behind
     const FP = 85 + seed * 23, fo = (T + hash(seed, 11) * FP) % FP
-    const flying = fo < FLIGHT
+    const ru = st.ride !== undefined ? (T - st.ride) / RIDE : -1, riding = ru >= 0 && ru < 1
+    const flying = riding || fo < FLIGHT
     // showing off: on its own schedule, or when someone taps it
     const showing = !flying && (T < fanUntil.current || (T + hash(seed, 12) * 70) % 70 < 7)
     let x, z, y = 0, yaw, speed = 0, u = 0, peck = 0
-    if (flying) {
+    if (riding) {
+      // take off from where it stood, a big climbing loop over the garden, and back down where it lives
+      u = ru
+      const A = st.rideA || (st.rideA = { ...walk(st.ride, {}) }), B = walk(st.ride + RIDE, st.p1)
+      const ang = hash(seed, Math.floor(st.ride), 21) * Math.PI * 2, R = 26, H = 13
+      const path = (uu, out) => {
+        const e = uu * uu * (3 - 2 * uu), lx = A.x + (B.x - A.x) * e, lz = A.z + (B.z - A.z) * e
+        const a = uu * Math.PI * 2, ox = (1 - Math.cos(a)) * R, oz = Math.sin(a) * R * 0.9
+        out.x = lx + ox * Math.cos(ang) - oz * Math.sin(ang); out.z = lz + ox * Math.sin(ang) + oz * Math.cos(ang)
+        out.y = Math.pow(Math.sin(Math.PI * uu), 0.55) * H
+        return out
+      }
+      const p = path(u, tmp), q = path(Math.min(1, u + 0.005), st.q)
+      x = p.x; z = p.z; y = p.y
+      yaw = Math.hypot(q.x - x, q.z - z) > 1e-4 ? Math.atan2(q.x - x, q.z - z) : st.yaw
+    } else if (flying) {
       u = fo / FLIGHT
       const n = Math.floor((T - fo) / FP)
       const A = walk(T - fo, st.p0), B = walk(T - fo + FLIGHT, st.p1)
@@ -147,6 +165,13 @@ function Peacock({ seed }) {
     o.visible = Math.hypot(x - cx, z - cz) < 90
     o.position.set(x, heightAt(x, z) + y, z)
     o.rotation.y = st.yaw
+    // big enough to carry two people while it's being ridden
+    st.sc = THREE.MathUtils.damp(st.sc ?? 1, riding ? 2.7 : 1, riding ? 2.2 : 1.2, dt)
+    o.scale.setScalar(0.9 * st.sc)
+    live.pea = live.pea || {}
+    const lp = live.pea[seed] || (live.pea[seed] = {})
+    lp.x = x; lp.z = z; lp.y = o.position.y; lp.yaw = st.yaw; lp.sc = 0.9 * st.sc; lp.riding = riding; lp.flying = flying && !riding
+    if (riding && o.visible === false) o.visible = true
     live.birds[30 + seed].pos.set(x, o.position.y + 0.6, z)
     const F = st.fly
     // in flight: body level and stretched, legs tucked back, wings beating then gliding, banking into turns

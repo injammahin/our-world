@@ -8,7 +8,10 @@ import { useNet } from './net'
 import { AVATARS } from './avatars'
 import { AnimeBody, animate } from './Anime'
 import { myEmote } from './net'
-import { usePlay, playTick } from './play'
+import { usePlay, playTick, HUNT_N } from './play'
+import { Bird, SPECIES } from '../creatures/Cockatiels'
+import { hash } from '../world/shared'
+import { beatTick } from '../audio/music'
 
 // Everyone in the garden as an anime-style 3D character, with their name floating above their head
 // and their greetings popping up in a bubble.
@@ -57,11 +60,16 @@ export function Avatar({ a, index, id, src, name, me, greetOf }) {
       const P = usePlay.getState()
       tg.classList.toggle('partner', !me && P.partner === id)
       tg.classList.toggle('it', P.act?.kind === 'tag' && P.act.it === (me ? 'me' : id))
+      tg.classList.toggle('hid', !me && live.hidden === id) // hide and seek: no name tag giving them away
     }
+    // a little bird comes to sit on the shoulder of someone who stands still for a while
+    const still = st.speed < 0.12 && (!s.emote || s.emote === 1 || s.emote === 3 || s.emote === 13 || s.emote === 14 || s.emote === 20)
+    st.still = still ? (st.still || 0) + dt : 0
   })
   return (
     <group ref={root}>
       <AnimeBody a={a} index={index} parts={parts} />
+      <ShoulderBird st={st} seed={typeof id === 'string' ? id.length * 7 + id.charCodeAt(0) : index} />
       <Html position={[0, a.g === 'f' ? 1.85 : 1.95, 0]} center zIndexRange={[20, 0]} style={{ pointerEvents: 'none' }}>
         <div ref={tag} className={`ptag ${me ? 'me' : ''}`}>
           <span ref={bubble} className="pgreet" />
@@ -117,15 +125,112 @@ export default function Players() {
   )
 }
 
+/** a cockatiel or sparrow that flies in and perches on a still player's shoulder, and flies off when they move */
+const SHOULDER = new THREE.Vector3(0.17, 1.36, -0.02)
+function ShoulderBird({ st, seed }) {
+  const g = useRef(), wings = useRef([])
+  const sp = hash(seed, 3) < 0.5 ? SPECIES.cockatiel : SPECIES.sparrow
+  const b = useMemo(() => ({ k: 0, from: new THREE.Vector3(), side: hash(seed, 4) < 0.5 ? 1 : -1 }), [seed])
+  useFrame((_, dtRaw) => {
+    const dt = Math.min(dtRaw, 0.05), o = g.current
+    if (!o) return
+    const want = (st.still || 0) > 6 ? 1 : 0
+    if (want && b.k === 0) b.from.set(b.side * (2 + hash(seed, live.time | 0) * 2), 3.5, 2.5 - hash(seed, 5) * 5)
+    b.k = want ? Math.min(1, b.k + dt / 2.2) : Math.max(0, b.k - dt / 1.4)
+    o.visible = b.k > 0
+    if (!o.visible) return
+    const e = b.k * b.k * (3 - 2 * b.k)
+    const sx = SHOULDER.x * b.side
+    o.position.set(THREE.MathUtils.lerp(b.from.x, sx, e), THREE.MathUtils.lerp(b.from.y, SHOULDER.y, e) + Math.sin(Math.PI * e) * 0.4, THREE.MathUtils.lerp(b.from.z, SHOULDER.z, e))
+    o.rotation.y = e > 0.97 ? Math.sin(live.time * 0.7 + seed) * 0.6 : Math.atan2(sx - b.from.x, SHOULDER.z - b.from.z) + (want ? 0 : Math.PI)
+    const flying = e < 0.97
+    wings.current.forEach((w, i) => { if (w) w.rotation.z = (i ? -1 : 1) * (flying ? Math.sin(live.time * sp.flap * 1.4) * 0.9 : -0.1) })
+    o.scale.setScalar(sp.scale * 0.55)
+  })
+  return <group ref={g} visible={false}><Bird wings={wings} sp={sp} perched /></group>
+}
+
+/** a handful of petals flying in an arc and bursting on whoever they hit */
+const PET_G = new THREE.SphereGeometry(1, 6, 4); PET_G.scale(0.05, 0.012, 0.035)
+const PET_M = new THREE.MeshBasicMaterial({ color: '#ff9cc4' })
+const NP = 60
+function PetalShots() {
+  const inst = useRef()
+  const m4 = useMemo(() => new THREE.Matrix4(), []), q = useMemo(() => new THREE.Quaternion(), []), e = useMemo(() => new THREE.Euler(), []), v = useMemo(() => new THREE.Vector3(), []), sc = useMemo(() => new THREE.Vector3(1, 1, 1), [])
+  const col = useMemo(() => ['#ff9cc4', '#ffd1e3', '#ff6fa8', '#fff0f6', '#ffb3c7'].map((c) => new THREE.Color(c)), [])
+  useFrame(() => {
+    const I = inst.current
+    if (!I) return
+    let n = 0
+    for (const p of live.petals || []) {
+      const age = live.time - p.t
+      if (age > 1.6) continue
+      for (let j = 0; j < 12 && n < NP; j++, n++) {
+        const r = hash(p.seed * 100, j), r2 = hash(p.seed * 100, j, 2)
+        let x, y, z
+        if (age < 0.6) {
+          const u = age / 0.6, y0 = heightAt(p.x0, p.z0) + 1.3, y1 = heightAt(p.x1, p.z1) + 1.2
+          x = p.x0 + (p.x1 - p.x0) * u + (r - 0.5) * 0.4 * u; z = p.z0 + (p.z1 - p.z0) * u + (r2 - 0.5) * 0.4 * u
+          y = y0 + (y1 - y0) * u + Math.sin(Math.PI * u) * 1.6
+        } else {
+          // burst: the petals scatter and flutter down
+          const w = age - 0.6, a = r * Math.PI * 2, sp = (p.hit ? 1.6 : 0.8) * (0.5 + r2)
+          x = p.x1 + Math.cos(a) * sp * w; z = p.z1 + Math.sin(a) * sp * w
+          y = heightAt(p.x1, p.z1) + 1.2 + (p.hit ? 1.2 : 0.3) * w - 1.4 * w * w
+        }
+        e.set(live.time * 5 + j, j, live.time * 3); q.setFromEuler(e)
+        m4.compose(v.set(x, y, z), q, sc)
+        I.setMatrixAt(n, m4); I.setColorAt(n, col[j % col.length])
+      }
+    }
+    I.count = n
+    I.instanceMatrix.needsUpdate = true
+    if (I.instanceColor) I.instanceColor.needsUpdate = true
+  })
+  return <instancedMesh ref={inst} args={[PET_G, PET_M, NP]} frustumCulled={false} />
+}
+
+/** the glowing rare flowers of a hunt */
+const HUNT_COL = ['#7ff7ff', '#ffe27a', '#ff9bf0', '#a6ff8a', '#c6a0ff']
+function HuntFlowers({ act }) {
+  const refs = useRef([])
+  useFrame(() => {
+    refs.current.forEach((o, i) => {
+      if (!o) return
+      o.visible = !act.taken.includes(i)
+      o.position.y = act.spots[i].y + 0.55 + Math.sin(live.time * 2 + i) * 0.12
+      o.rotation.y = live.time * 1.5 + i
+      const s = 1 + Math.sin(live.time * 4 + i) * 0.12; o.scale.setScalar(s)
+    })
+  })
+  return act.spots.slice(0, HUNT_N).map((p, i) => (
+    <group key={i} ref={(o) => (refs.current[i] = o)} position={[p.x, p.y + 0.55, p.z]}>
+      {Array.from({ length: 6 }, (_, k) => (
+        <mesh key={k} rotation={[0.5, (k / 6) * Math.PI * 2, 0]} position={[Math.sin((k / 6) * Math.PI * 2) * 0.12, 0, Math.cos((k / 6) * Math.PI * 2) * 0.12]}>
+          <sphereGeometry args={[0.1, 8, 6]} />
+          <meshBasicMaterial color={HUNT_COL[p.c]} toneMapped={false} />
+        </mesh>
+      ))}
+      <mesh><sphereGeometry args={[0.08, 10, 8]} /><meshBasicMaterial color="#ffffff" toneMapped={false} /></mesh>
+      <mesh position={[0, 3, 0]}>
+        <cylinderGeometry args={[0.05, 0.25, 6, 8, 1, true]} />
+        <meshBasicMaterial color={HUNT_COL[p.c]} transparent opacity={0.25} depthWrite={false} toneMapped={false} side={THREE.DoubleSide} />
+      </mesh>
+    </group>
+  ))
+}
+
 /** the 3D side of the games: a glowing finish beacon in a race; checks for tags and finish lines */
 function Games() {
   const act = usePlay((s) => s.act)
   const beam = useRef()
   useFrame(() => {
+    beatTick()
     playTick()
     if (beam.current) beam.current.material.opacity = 0.35 + Math.sin(live.time * 4) * 0.15
   })
-  if (act?.kind !== 'race') return null
+  if (act?.kind === 'hunt') return <><HuntFlowers act={act} /><PetalShots /></>
+  if (act?.kind !== 'race') return <PetalShots />
   const g = act.goal
   return (
     <group position={[g.x, heightAt(g.x, g.z), g.z]}>

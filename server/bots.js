@@ -12,8 +12,11 @@ const args = process.argv.slice(2)
 const COUNT = Math.max(1, Math.min(8, Number(args.find((a) => /^\d+$/.test(a))) || 4))
 const URL = args[args.indexOf('--url') + 1] && args.includes('--url') ? args[args.indexOf('--url') + 1] : `ws://localhost:${process.env.PORT || 5200}/live`
 const NAMES = ['Mira', 'Leo', 'Sakura', 'Rafi', 'Nina', 'Kai', 'Lumi', 'Omar']
-const ACTS = ['fight', 'dance', 'high5', 'hug', 'race', 'tag', 'rps', 'sit']
-const E = { WAVE: 1, DANCE: 2, SIT: 3, HUG: 4, HIGH5: 5, PUNCH_L: 6, PUNCH_R: 7, KICK: 8, KO: 9, CHEER: 10, HIT: 11, SAD: 12 }
+const ACTS = ['fight', 'dance', 'high5', 'hug', 'race', 'tag', 'rps', 'sit', 'hands', 'plant', 'stars', 'hide', 'hunt', 'petals']
+const E = { WAVE: 1, DANCE: 2, SIT: 3, HUG: 4, HIGH5: 5, PUNCH_L: 6, PUNCH_R: 7, KICK: 8, KO: 9, CHEER: 10, HIT: 11, SAD: 12, HAND_L: 13, HAND_R: 14, LIE: 15, CROUCH: 16, THROW: 17, RIDE: 18, PLANT: 19 }
+// the same glowing flower spots as the game (see huntSpots in src/net/play.js)
+const hash = (a, b = 0, c = 0) => { const h = Math.sin(a * 127.1 + b * 311.7 + c * 74.7) * 43758.5453123; return h - Math.floor(h) }
+const huntSpots = (seed, cx, cz) => Array.from({ length: 19 }, (_, i) => { const a = hash(seed, i, 1) * Math.PI * 2, r = 7 + Math.sqrt(hash(seed, i, 2)) * 33; return { x: cx + Math.cos(a) * r, z: cz + Math.sin(a) * r } })
 const botIds = new Set()
 const rnd = (a, b) => a + Math.random() * (b - a)
 const angle = (a) => Math.atan2(Math.sin(a), Math.cos(a))
@@ -55,6 +58,7 @@ function bot(i) {
     switch (d.a) {
       case 'ask':
         if (a) { to(from, { k: 'p', a: 'busy' }); return }
+        if (d.act === 'ride') { setTimeout(() => to(from, { k: 'p', a: 'no', act: d.act }), 800); log("can't ride peacocks (no eyes to see them!)"); return }
         log(`got an invitation: ${d.act} → yes!`)
         setTimeout(() => { to(from, { k: 'p', a: 'yes', act: d.act }); if (d.act === 'pair') { b.partner = from; emote(E.CHEER, 1.6) } }, rnd(700, 1600))
         return
@@ -65,6 +69,7 @@ function bot(i) {
         const opts = {}
         if (d.act === 'race') { const fx = Math.sin(b.yaw), fz = Math.cos(b.yaw); opts.gx = +(b.x + fz * 0.8 + fx * 45).toFixed(1); opts.gz = +(b.z - fx * 0.8 + fz * 45).toFixed(1) }
         if (d.act === 'tag') opts.it = 'asker'
+        if (d.act === 'hunt') { opts.seed = Math.floor(Math.random() * 1e6); opts.cx = +b.x.toFixed(1); opts.cz = +b.z.toFixed(1) }
         to(from, { k: 'p', a: 'start', act: d.act, ...opts })
         begin(d.act, from, opts, true)
         return
@@ -87,6 +92,9 @@ function bot(i) {
       case 'ko': if (a?.kind === 'fight' && a.with === from && !a.over) { a.over = 'won'; emote(E.CHEER, 2.5); log('won the round 🏆'); setTimeout(() => nextRound(a), 4500) } return
       case 'won': if (a?.kind === 'race' && a.with === from) { a.done = true; emote(E.SAD, 2); setTimeout(() => { if (b.act === a) b.act = null }, 4000) } return
       case 'tag': if (a?.kind === 'tag' && a.with === from) { a.it = 'me'; a.safe = now() + 2500; say(6) } return
+      case 'found': if (a?.kind === 'hide' && a.with === from) { a.done = true; emote(E.SAD, 2); log('found! 🙈'); setTimeout(() => { if (b.act === a) b.act = null }, 4500) } return
+      case 'got': if (a?.kind === 'hunt' && a.with === from) { const i = Math.floor(d.i); if (!a.taken.includes(i)) a.taken.push(i); if (++a.theirs >= 10) { a.done = true; emote(E.SAD, 2); setTimeout(() => { if (b.act === a) b.act = null }, 4500) } } return
+      case 'petal': if (a?.kind === 'petals' && a.with === from && d.hit) { setTimeout(() => { if (b.act === a && ++a.theirs >= 10) { a.done = true; emote(E.SAD, 2); setTimeout(() => { if (b.act === a) b.act = null }, 4500) } }, 600) } return
       case 'rps': if (a?.kind === 'rps' && a.with === from) { a.theirs = Number(d.c); rpsCheck(a) } return
     }
   }
@@ -116,7 +124,17 @@ function bot(i) {
     else if (kind === 'race') {
       if (!iAsked) { const fx = Math.sin(o[3]), fz = Math.cos(o[3]); b.x = o[0] + fz * 1.6; b.z = o[2] - fx * 1.6; b.yaw = o[3] }
       a.goal = { x: Number(opts.gx), z: Number(opts.gz) }; a.go = now() + 3000; a.pace = rnd(4.2, 5.6)
-    } else if (kind === 'tag') {
+    } else if (kind === 'hands') {
+      // the real player asked: walk on their right, hand in hand (or lead, if the bot asked)
+      a.lead = iAsked; emote(iAsked ? E.HAND_R : E.HAND_L); a.until = now() + 60000
+    } else if (kind === 'plant') { meet(1.05); emote(E.PLANT, 3.4); a.until = now() + 3800 }
+    else if (kind === 'stars') { meet(0, iAsked ? 0 : 0.9); b.yaw = o[3]; emote(E.LIE); a.until = now() + 40000 }
+    else if (kind === 'hide') {
+      a.role = iAsked ? 'seek' : 'hide'; a.go = now() + 20000; a.end = now() + 110000
+      if (!iAsked) { const ang = rnd(0, 6.28), r = rnd(14, 26); a.spot = { x: b.x + Math.sin(ang) * r, z: b.z + Math.cos(ang) * r } }
+    } else if (kind === 'hunt') { a.spots = huntSpots(Number(opts.seed), Number(opts.cx), Number(opts.cz)); a.taken = []; a.mine = a.theirs = 0; a.go = now() + 3000; a.pace = rnd(2.4, 3.6) }
+    else if (kind === 'petals') { meet(4); a.mine = a.theirs = 0; a.next = now() + rnd(1500, 2500) }
+    else if (kind === 'tag') {
       a.it = opts.it === 'asker' ? (iAsked ? 'me' : other) : (iAsked ? other : 'me')
       a.until = now() + 60000; a.safe = now() + 2500
     }
@@ -160,6 +178,43 @@ function bot(i) {
       } else {
         const dx = b.x - other[0], dz = b.z - other[2], d = Math.hypot(dx, dz) || 1
         if (d < 12) { const zig = Math.sin(t / 700) * 0.6; const ax = dx / d, az = dz / d; vx = (ax * Math.cos(zig) - az * Math.sin(zig)) * 3.9; vz = (az * Math.cos(zig) + ax * Math.sin(zig)) * 3.9; b.yaw = Math.atan2(vx, vz) }
+      }
+    } else if (a?.kind === 'hands') {
+      if (t > a.until) { b.act = null; emote(0) }
+      else if (!a.lead) { const yaw = other[3], rx = -Math.cos(yaw), rz = Math.sin(yaw); goTo(other[0] + rx * 0.62, other[2] + rz * 0.62, 7, 0.05); b.yaw = yaw }
+      else { if (!a.goal || Math.hypot(a.goal.x - b.x, a.goal.z - b.z) < 1) a.goal = { x: b.x + rnd(-12, 12), z: b.z + rnd(-12, 12) }; goTo(a.goal.x, a.goal.z, 1.6, 0.3); if (vx || vz) b.yaw = Math.atan2(vx, vz) }
+    } else if (a?.kind === 'hide') {
+      if (a.done) { /* waiting to finish */ }
+      else if (t > a.end) { a.done = true; emote(a.role === 'hide' ? E.CHEER : E.SAD, 2.5); setTimeout(() => { if (b.act === a) b.act = null }, 4500) }
+      else if (a.role === 'hide') {
+        if (t < a.go) { goTo(a.spot.x, a.spot.z, 4.5, 0.3); if (vx || vz) b.yaw = Math.atan2(vx, vz) }
+        if (!vx && !vz) b.emote = E.CROUCH
+      } else if (t > a.go) {
+        // seeking: wander, drifting toward where they are
+        if (!a.goal || Math.hypot(a.goal.x - b.x, a.goal.z - b.z) < 1) a.goal = { x: other[0] + rnd(-10, 10), z: other[2] + rnd(-10, 10) }
+        goTo(a.goal.x, a.goal.z, 2.4, 0.3); if (vx || vz) b.yaw = Math.atan2(vx, vz)
+        if (Math.hypot(other[0] - b.x, other[2] - b.z) < 2.5) { a.done = true; to(a.with, { k: 'p', a: 'found' }); emote(E.CHEER, 2.5); log('found you! 🙈'); setTimeout(() => { if (b.act === a) b.act = null }, 4500) }
+      }
+    } else if (a?.kind === 'hunt') {
+      if (!a.done && t > a.go) {
+        let best = -1, bd = 1e9
+        a.spots.forEach((p, i) => { if (a.taken.includes(i)) return; const d = Math.hypot(p.x - b.x, p.z - b.z); if (d < bd) { bd = d; best = i } })
+        if (best >= 0) {
+          const p = a.spots[best]; goTo(p.x, p.z, a.pace, 0); if (vx || vz) b.yaw = Math.atan2(vx, vz)
+          if (bd < 1.6) { a.taken.push(best); to(a.with, { k: 'p', a: 'got', i: best }); if (++a.mine >= 10) { a.done = true; emote(E.CHEER, 2.5); log('won the flower hunt ✨'); setTimeout(() => { if (b.act === a) b.act = null }, 4500) } }
+        }
+      }
+    } else if (a?.kind === 'petals') {
+      if (!a.done) {
+        const dx = b.x - other[0], dz = b.z - other[2], d = Math.hypot(dx, dz) || 1
+        if (d < 3) { vx = (dx / d) * 2; vz = (dz / d) * 2 } else if (d > 9) goTo(other[0], other[2], 2.5, 6)
+        face(other[0], other[2])
+        if (t > a.next) {
+          a.next = t + rnd(1200, 2400); emote(E.THROW, 0.6)
+          const hit = Math.random() < 0.6
+          to(a.with, { k: 'p', a: 'petal', hit, tx: +(other[0] + (hit ? 0 : rnd(-1.5, 1.5))).toFixed(2), tz: +(other[2] + (hit ? 0 : rnd(-1.5, 1.5))).toFixed(2) })
+          if (hit) setTimeout(() => { if (b.act === a && !a.done && ++a.mine >= 10) { a.done = true; emote(E.CHEER, 2.5); setTimeout(() => { if (b.act === a) b.act = null }, 4500) } }, 600)
+        }
       }
     } else if (a?.kind === 'rps') {
       if (a.mine == null && t > a.pickAt) { a.mine = Math.floor(Math.random() * 3); to(a.with, { k: 'p', a: 'rps', c: a.mine }); rpsCheck(a) }

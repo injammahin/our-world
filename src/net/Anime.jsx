@@ -3,6 +3,7 @@
 // The walk / run cycle is driven by how far the character actually moves, so the feet never slide.
 import { useMemo } from 'react'
 import * as THREE from 'three'
+import { live } from '../store'
 
 /* ------------------------------------------------------------------ shared pieces */
 const ramp = (a) => {
@@ -181,6 +182,8 @@ const P = ({ g, m, p, r, s, o = true }) => (
   </group>
 )
 
+const CARROT = new THREE.MeshStandardMaterial({ color: '#f08a24', roughness: 0.6 }), LEAF = new THREE.MeshStandardMaterial({ color: '#4caa3c', roughness: 0.7 })
+
 export function AnimeBody({ a, index = 0, parts }) {
   const f = a.g === 'f'
   const M = useMemo(() => ({
@@ -223,6 +226,12 @@ export function AnimeBody({ a, index = 0, parts }) {
                 <P g={BALL} m={M.skin} s={0.032} o={false} />
                 <P g={ARM.fore} m={M.skin} />
                 <P g={BALL} m={M.skin} p={[0, -0.265, 0.005]} s={[0.026, 0.042, 0.02]} />
+                {s < 0 && (
+                  <group ref={(o) => (parts.current.carrot = o)} position={[0, -0.29, 0.03]} rotation={[1.4, 0, 0]} visible={false}>
+                    <mesh material={CARROT} position={[0, 0.07, 0]}><coneGeometry args={[0.022, 0.15, 8]} /></mesh>
+                    <mesh material={LEAF} position={[0, -0.02, 0]}><coneGeometry args={[0.018, 0.05, 5]} /></mesh>
+                  </group>
+                )}
               </group>
             </group>
           ))}
@@ -254,7 +263,9 @@ const sstep = THREE.MathUtils.smoothstep, damp = THREE.MathUtils.damp
  * st: persistent state; speed in m/s (what the body is really doing); wave 0..1; t time; dt step
  */
 /** what a character can be doing besides walking (sent to everyone with the position) */
-export const EMOTE = { WAVE: 1, DANCE: 2, SIT: 3, HUG: 4, HIGH5: 5, PUNCH_L: 6, PUNCH_R: 7, KICK: 8, KO: 9, CHEER: 10, HIT: 11, SAD: 12 }
+export const EMOTE = { WAVE: 1, DANCE: 2, SIT: 3, HUG: 4, HIGH5: 5, PUNCH_L: 6, PUNCH_R: 7, KICK: 8, KO: 9, CHEER: 10, HIT: 11, SAD: 12, HAND_L: 13, HAND_R: 14, LIE: 15, CROUCH: 16, THROW: 17, RIDE: 18, PLANT: 19, CARROT: 20 }
+// emotes you can walk with (the legs keep walking, only the arms change)
+const MOVING = new Set([2, 10, 13, 14, 16, 17, 20])
 const FAST = new Set([EMOTE.PUNCH_L, EMOTE.PUNCH_R, EMOTE.KICK, EMOTE.HIT])
 
 export function animate(P, st, speed, emote, t, dt) {
@@ -263,7 +274,7 @@ export function animate(P, st, speed, emote, t, dt) {
   // an emote starts its own little clock; the pose blends in and out
   if (emote !== st.ecode) { st.ecode = emote; if (emote > 1) { st.et = t; st.elast = emote } }
   st.ew = damp(st.ew || 0, emote > 1 ? 1 : 0, FAST.has(st.elast) ? 24 : 7, dt)
-  if (emote > 1 && emote !== EMOTE.DANCE && emote !== EMOTE.CHEER) speed = 0 // stand still for it
+  if (emote > 1 && !MOVING.has(emote)) speed = 0 // stand still for it
   const sprint = sstep(speed, 2.7, 5.6)
   st.sprint = damp(st.sprint || 0, sprint, 5, dt)
   st.amp = damp(st.amp || 0, sstep(speed, 0.05, 0.9), 8, dt)
@@ -336,8 +347,11 @@ function guard(P, w, k) {
 }
 /** the pose of an emote, k seconds after it started, blended in by w */
 function pose(P, code, k, t, w) {
+  if (P.carrot) P.carrot.visible = code === EMOTE.CARROT && w > 0.3
   const mouthOpen = (on) => { if (P.mouth && w > 0.5) { P.mouth.visible = !on; P.mouthO.visible = on } }
   if (code === EMOTE.DANCE) {
+    // with the music on, every bounce lands on the beat (the same beat everyone hears)
+    if (live.music?.on) k = live.music.beat * Math.PI / 6
     const b = Math.abs(Math.sin(k * 6)), sw = Math.sin(k * 3)
     P.hips.position.y += (0.76 + b * 0.05 - P.hips.position.y) * w
     R(P.hips, 0, Math.sin(k * 1.5) * 0.35, sw * 0.14, w)
@@ -401,6 +415,48 @@ function pose(P, code, k, t, w) {
     R(P.armL, -0.3, 0, 0.6 * r, w); R(P.armR, -0.3, 0, -0.6 * r, w)
     if (P.eyes && w > 0.5) P.eyes.scale.y = 0.2
     mouthOpen(true)
+  } else if (code === EMOTE.HAND_L || code === EMOTE.HAND_R) {
+    // reaching out to hold the hand of the one beside (right hand to their left)
+    const sg = code === EMOTE.HAND_L ? 1 : -1, arm = sg > 0 ? P.armL : P.armR, fore = sg > 0 ? P.foreL : P.foreR
+    R(arm, -0.12, 0, sg * 0.42, w); R(fore, -0.12, 0, 0, w)
+    R(P.head, P.head.rotation.x, sg * 0.25, 0, w * 0.6)
+  } else if (code === EMOTE.LIE) {
+    // lying on the grass looking up at the sky, hands behind the head, one knee up
+    const f = ease(k / 0.8)
+    P.hips.position.y += (0.8 - 0.65 * f - P.hips.position.y) * w
+    R(P.hips, -1.5 * f, 0, 0, w); R(P.chest, 0, 0, 0, w); R(P.head, -0.1, 0, 0, w)
+    R(P.armL, -0.3, 0, 2.6, w); R(P.foreL, -2.2, 0, 0, w); R(P.armR, -0.3, 0, -2.6, w); R(P.foreR, -2.2, 0, 0, w)
+    R(P.thighL, -0.7, 0, 0.05, w); R(P.shinL, 1.3, 0, 0, w); R(P.thighR, -0.05, 0, -0.05, w); R(P.shinR, 0.05, 0, 0, w)
+    if (P.eyes && w > 0.5) P.eyes.scale.y = 1
+  } else if (code === EMOTE.CROUCH) {
+    // hiding low in the flowers
+    P.hips.position.y += (0.5 - P.hips.position.y) * w
+    R(P.thighL, -1.25, 0, 0.1, w); R(P.thighR, -1.25, 0, -0.1, w); R(P.shinL, 2.1, 0, 0, w); R(P.shinR, 2.1, 0, 0, w)
+    R(P.chest, 0.55, 0, 0, w); R(P.head, -0.35, Math.sin(k * 1.3) * 0.4, 0, w)
+    R(P.armL, -0.7, 0, 0.2, w); R(P.foreL, -0.9, 0, 0, w); R(P.armR, -0.7, 0, -0.2, w); R(P.foreR, -0.9, 0, 0, w)
+  } else if (code === EMOTE.THROW) {
+    // wind up and toss a handful of petals
+    const back = k < 0.15 ? ease(k / 0.15) : Math.max(0, 1 - (k - 0.15) / 0.08), fwd = k < 0.15 ? 0 : k < 0.3 ? ease((k - 0.15) / 0.15) : Math.max(0, 1 - (k - 0.4) / 0.3)
+    R(P.armR, 0.9 * back - 1.7 * fwd, 0, -0.25, w); R(P.foreR, -1.2 * back - 0.1, 0, 0, w)
+    R(P.chest, 0.05, 0.35 * back - 0.35 * fwd, 0, w)
+    mouthOpen(fwd > 0.5)
+  } else if (code === EMOTE.RIDE) {
+    // sitting astride, holding on
+    P.hips.position.y += (0.43 - P.hips.position.y) * w
+    R(P.hips, 0, 0, 0, w); R(P.chest, 0.18, 0, 0, w)
+    R(P.thighL, -1.35, 0, 0.55, w); R(P.thighR, -1.35, 0, -0.55, w); R(P.shinL, 1.25, 0, 0, w); R(P.shinR, 1.25, 0, 0, w)
+    R(P.armL, -0.85, 0, -0.1, w); R(P.foreL, -0.5, 0, 0, w); R(P.armR, -0.85, 0, 0.1, w); R(P.foreR, -0.5, 0, 0, w)
+    mouthOpen(Math.sin(k * 1.5) > 0.6)
+  } else if (code === EMOTE.PLANT) {
+    // kneeling, patting the soil around a new flower
+    P.hips.position.y += (0.5 - P.hips.position.y) * w
+    R(P.thighL, -1.45, 0, 0.08, w); R(P.shinL, 1.45, 0, 0, w); R(P.thighR, 0.15, 0, -0.05, w); R(P.shinR, 1.75, 0, 0, w)
+    R(P.chest, 0.65, 0, 0, w); R(P.head, 0.25, 0, 0, w)
+    const pat = Math.max(0, Math.sin(k * 7)) * 0.25
+    R(P.armL, -1.05 + pat, 0, 0.1, w); R(P.foreL, -0.25, 0, 0, w); R(P.armR, -1.05 + (0.25 - pat), 0, -0.1, w); R(P.foreR, -0.25, 0, 0, w)
+  } else if (code === EMOTE.CARROT) {
+    // holding out a carrot (for the bunnies)
+    R(P.armR, -1.0, 0, -0.15, w); R(P.foreR, -0.3, 0, 0, w)
   } else if (code === EMOTE.SAD) {
     R(P.head, 0.45, 0, 0, w); R(P.chest, 0.25, 0, 0, w)
     R(P.armL, 0.05, 0, 0.05, w); R(P.foreL, -0.1, 0, 0, w); R(P.armR, 0.05, 0, -0.05, w); R(P.foreR, -0.1, 0, 0, w)

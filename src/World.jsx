@@ -15,6 +15,8 @@ import Pets from './creatures/Pets'
 import PhotoAnimals, { PhotoFlyers } from './creatures/PhotoAnimals'
 import { FLYERS } from './creatures/zoo'
 import Players from './net/Players'
+import Keepsakes from './net/Keepsakes'
+import Weather from './world/Weather'
 import { windUniforms } from './shaders/wind'
 import { live } from './store'
 import { REEL, reel, tod } from './night/tod'
@@ -129,6 +131,8 @@ export default function World({ quality = 'high' }) {
       {!REEL && <PhotoAnimals />}
       {!REEL && FLYERS.length > 0 && <PhotoFlyers list={FLYERS} />}
       {!REEL && <Players />}
+      {!REEL && <Keepsakes />}
+      {!REEL && <Weather count={quality === 'low' ? 900 : 1600} />}
       {REEL && <DayNightFlowers />}
       {REEL && <NightFlowers />}
       <Fireflies count={q.fireflies} />

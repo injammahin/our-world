@@ -4,3 +4,4 @@ ff
 *.log
 .DS_Store
 
+server/data/
